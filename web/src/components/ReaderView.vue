@@ -1380,8 +1380,8 @@ defineExpose({canLeave})
 
       <div class="reader-header-title">
         <strong>{{ book?.title || '阅读' }}</strong>
-        <span>
-          {{ currentChapterName || '正在载入书页…' }}
+        <span class="reader-header-sub">
+          <span class="reader-header-chapter">{{ currentChapterName || '正在载入书页…' }}</span>
           <span v-if="isFromCache" class="offline-badge" style="font-size: 10px; padding: 1px 6px;">离线已缓存</span>
         </span>
       </div>

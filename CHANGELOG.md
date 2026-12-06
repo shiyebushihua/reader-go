@@ -2,6 +2,13 @@
 
 All notable changes to the Reader Go project will be documented in this file.
 
+## [v0.0.31] - 2026-12-06
+
+### 📱 Mobile Reader Header Restoration
+- Restored the `离线已缓存` badge inside the mobile `.reader-floating-header` by increasing header height (`min-height: 68px`) and stacking book title, chapter title (with clean ellipsis), and the cached badge neatly in the center column without overlapping side controls.
+
+---
+
 ## [v0.0.30] - 2026-12-06
 
 ### 📱 Mobile Reader Header Fix
