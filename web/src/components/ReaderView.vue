@@ -476,6 +476,7 @@ function applyMotionSpeed(speed: ExtendedReaderPrefs['transitionSpeed']) {
 }
 
 function loadLocalPrefs() {
+  if (typeof localStorage === 'undefined') return
   try {
     const raw = localStorage.getItem('reader_extended_prefs')
     if (raw) {
@@ -484,8 +485,13 @@ function loadLocalPrefs() {
       if (parsed.lastDayTheme) lastDayTheme.value = parsed.lastDayTheme
     }
   } catch {}
-  applyMotionSpeed(prefs.transitionSpeed)
+  if (typeof document !== 'undefined') {
+    applyMotionSpeed(prefs.transitionSpeed)
+  }
 }
+
+// Apply saved theme & typography synchronously before first paint to prevent white/theme flash
+loadLocalPrefs()
 
 function saveLocalPrefs() {
   try {

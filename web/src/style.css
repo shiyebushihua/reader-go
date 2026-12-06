@@ -6451,56 +6451,136 @@ tr:last-child td {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
 }
 
-/* 7. Modern Pagination Bar */
+/* 7. Modern Pagination Bar (Aligned & Balanced) */
 .pagination-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 16px;
-  padding: 20px 0 10px;
+  gap: 14px 20px;
+  padding: 14px 18px;
   margin-top: 24px;
-  border-top: 1px solid var(--line);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-subtle);
 }
 
 .pagination-info {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 12px;
   font-size: 13.5px;
   color: var(--muted);
+  white-space: nowrap;
+}
+
+.pagination-info .page-size-select {
+  width: auto !important;
+  min-width: 96px;
+  height: 36px;
+  padding: 0 28px 0 12px;
+  margin: 0;
+  line-height: 34px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+  flex: 0 0 auto;
 }
 
 .pagination-controls {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .pagination-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 16px;
+  justify-content: center;
+  gap: 5px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 14px;
   border-radius: var(--radius-full);
   font-size: 13px;
   font-weight: 500;
-  min-height: 38px;
+  white-space: nowrap;
+  line-height: 1;
 }
 
 .pagination-current {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 38px;
-  height: 38px;
+  min-width: 36px;
+  height: 36px;
   padding: 0 10px;
   background: var(--accent);
   color: #fff;
   border-radius: var(--radius-full);
   font-size: 13px;
   font-weight: 600;
+  line-height: 1;
   box-shadow: 0 2px 8px var(--accent-subtle);
+}
+
+@media (max-width: 640px) {
+  .pagination-bar {
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 14px;
+    gap: 12px;
+  }
+  .pagination-info {
+    width: 100%;
+    justify-content: center;
+  }
+  .pagination-controls {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+/* Smooth View Reveal (replaces abrupt white flash between views, compatible with multi-root & KeepAlive) */
+.main-content > * {
+  animation: viewReveal 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes viewReveal {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.reader {
+  animation: readerFadeIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes readerFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .main-content > *,
+  .reader {
+    animation: none;
+  }
 }
 
 /* 8. Modern Dialog & Modal Backdrop */

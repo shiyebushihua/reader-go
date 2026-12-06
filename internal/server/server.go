@@ -32,7 +32,7 @@ import (
 //go:embed schema.sql
 var schema string
 
-const Version = "0.0.28"
+const Version = "0.0.29"
 const DefaultVersion = Version
 
 type Config struct {

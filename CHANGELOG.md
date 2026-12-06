@@ -2,6 +2,14 @@
 
 All notable changes to the Reader Go project will be documented in this file.
 
+## [v0.0.29] - 2026-12-06
+
+### 🎨 UI & Transition Polish
+- **Library Pagination Alignment**: Fixed asymmetric padding and baseline alignment in `.pagination-bar`, unifying height (`36px`) across page-size selector, prev/next buttons, and active page pill on both desktop and mobile.
+- **Zero-Flash View Transitions**: Loaded saved reader theme synchronously before first paint (`ReaderView.vue`) and added smooth `viewReveal` / `readerFadeIn` entrance transitions (`180ms–200ms`, respecting `prefers-reduced-motion`).
+
+---
+
 ## [v0.0.28] - 2026-12-06
 
 ### 🐛 Fixes & Compatibility
