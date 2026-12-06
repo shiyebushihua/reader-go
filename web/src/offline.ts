@@ -188,13 +188,14 @@ export async function getCachedChapterIds(bookId: string): Promise<Set<string>> 
       const tx = db.transaction('chapter_contents', 'readonly')
       const store = tx.objectStore('chapter_contents')
       const index = store.index('bookId')
-      const req = index.getAll(IDBKeyRange.only(bookId))
+      const req = index.getAllKeys(IDBKeyRange.only(bookId))
+      const prefix = `${bookId}:`
       req.onsuccess = () => {
         const set = new Set<string>()
         if (Array.isArray(req.result)) {
-          for (const item of req.result) {
-            if (item && item.chapterId) {
-              set.add(item.chapterId)
+          for (const key of req.result) {
+            if (typeof key === 'string' && key.startsWith(prefix)) {
+              set.add(key.slice(prefix.length))
             }
           }
         }

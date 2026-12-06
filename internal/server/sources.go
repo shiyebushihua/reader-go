@@ -118,6 +118,28 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 
+	brief := r.URL.Query().Get("brief") == "1" || r.URL.Query().Get("brief") == "true"
+	if brief {
+		q := "SELECT id,name,url,group_name,enabled,updated_at FROM sources" + whereClause + " ORDER BY name LIMIT 2000"
+		rows, e := s.db.QueryContext(r.Context(), q, args...)
+		if e != nil {
+			return e
+		}
+		defer rows.Close()
+		list := []Source{}
+		for rows.Next() {
+			var v Source
+			if e = rows.Scan(&v.ID, &v.Name, &v.URL, &v.Group, &v.Enabled, &v.UpdatedAt); e != nil {
+				return e
+			}
+			list = append(list, v)
+		}
+		if e = rows.Err(); e != nil {
+			return e
+		}
+		respond(w, list)
+		return nil
+	}
 	q := "SELECT id,name,url,group_name,enabled,rule,updated_at FROM sources" + whereClause + " ORDER BY name LIMIT 2000"
 	rows, e := s.db.QueryContext(r.Context(), q, args...)
 	if e != nil {
@@ -751,11 +773,16 @@ func (s *Server) searchBooksStream(w http.ResponseWriter, r *http.Request) error
 			completedCount++
 
 			if err != nil {
-				errMsg := "书源未响应或规则不匹配"
+				rawErr := err.Error()
+				errMsg := "请求失败：" + clip(rawErr, 100)
 				status := "error"
 				if errors.Is(err, context.DeadlineExceeded) || (srcCtx.Err() == context.DeadlineExceeded) {
 					errMsg = fmt.Sprintf("响应超时(>%ds)", int(perSourceTimeout.Seconds()))
 					status = "timeout"
+				} else if strings.Contains(rawErr, "status 403") || strings.Contains(rawErr, "status 429") {
+					errMsg = "目标站点拦截访问(" + clip(rawErr, 60) + ")"
+				} else if strings.Contains(rawErr, "no such host") || strings.Contains(rawErr, "connection refused") || strings.Contains(rawErr, "EOF") {
+					errMsg = "目标站点无法连接或已失效"
 				}
 				sendSSE(w, flusher, "progress", map[string]any{
 					"sourceId":   v.ID,

@@ -30,10 +30,12 @@ let cachedBooks: Book[] = []
 let cachedContinuingTitle = ''
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('session-expired', () => {
+  const clearShelfCache = () => {
     cachedBooks = []
     cachedContinuingTitle = ''
-  })
+  }
+  window.addEventListener('session-expired', clearShelfCache)
+  window.addEventListener('user-logged-out', clearShelfCache)
 }
 
 const props = defineProps<{ importMode: boolean }>()
@@ -135,9 +137,9 @@ async function load(isManual = false) {
       fetchContinuingChapterTitle(continuing.value)
     }
   } catch (e) {
-    if (books.value.length === 0) {
-      error.value = message(e)
-    }
+    error.value = books.value.length === 0
+      ? `加载书架失败：${message(e)}`
+      : `书架后台同步失败（当前显示本地缓存）：${message(e)}`
   } finally {
     loading.value = false
     refreshing.value = false
@@ -150,7 +152,7 @@ function select(f?: File) {
   imported.value = null
   file.value = null
   if (!f) return
-  if (!/\\.(txt|epub)$/i.test(f.name)) {
+  if (!/\.(txt|epub)$/i.test(f.name)) {
     error.value = '请选择 .txt 或 .epub 文件。'
     return
   }
@@ -192,6 +194,10 @@ async function upload() {
 
 function openReaderDirect(bookId: string) {
   location.hash = `/read/${id(bookId)}`
+}
+
+function openBookDetail(bookId: string) {
+  location.hash = `/book/${id(bookId)}`
 }
 
 async function removeBook(book: Book) {
@@ -441,11 +447,14 @@ onMounted(() => {
     <template v-else>
       <!-- 网格视图 -->
       <div v-if="viewMode === 'grid'" class="book-grid">
-        <a
+        <article
           v-for="(book, index) in pagedBooks"
           :key="book.id"
-          :href="`#/book/${id(book.id)}`"
           class="book-card"
+          role="link"
+          tabindex="0"
+          @click="openBookDetail(book.id)"
+          @keydown.enter.self="openBookDetail(book.id)"
         >
           <BookCover :title="book.title" :kind="book.kind" :index="index" />
 
@@ -469,7 +478,7 @@ onMounted(() => {
                 :class="['book-source-tag', { 'duplicate-source': isDuplicateTitle(book.title) }]"
                 :title="isDuplicateTitle(book.title) ? '' : ''"
               >
-                {{ book.sourceName || (book.kind === 'local' ? '本地导入' : '网络书源') }}
+                {{ book.sourceName || (book.kind !== 'online' ? '本地导入' : '网络书源') }}
               </span>
             </div>
 
@@ -501,7 +510,7 @@ onMounted(() => {
               <span class="book-quick-detail-hint">详情</span>
             </div>
           </div>
-        </a>
+        </article>
       </div>
 
       <!-- 紧凑列表视图（更适合书多时的快速扫读） -->
@@ -518,7 +527,7 @@ onMounted(() => {
                 <span class="book-author">{{ cleanAuthor(book.author) }}</span>
                 <span class="dot">·</span>
                 <span :class="['book-source-tag', { 'duplicate-source': isDuplicateTitle(book.title) }]">
-                  {{ book.sourceName || (book.kind === 'local' ? '本地导入' : '网络书源') }}
+                  {{ book.sourceName || (book.kind !== 'online' ? '本地导入' : '网络书源') }}
                 </span>
                 <span class="dot">·</span>
                 <span class="book-chapters">{{ book.chapterCount }} 章</span>
@@ -558,6 +567,7 @@ onMounted(() => {
         <div class="pagination-info">
           <span>第 {{ page }} / {{ totalPages }} 页 (共 {{ filtered.length }} 本)</span>
           <select v-model="pageSize" @change="page = 1" aria-label="每页显示本数" class="page-size-select">
+            <option :value="5">5 本/页</option>
             <option :value="6">6 本/页</option>
             <option :value="12">12 本/页</option>
             <option :value="24">24 本/页</option>

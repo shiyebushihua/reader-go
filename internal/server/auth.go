@@ -134,34 +134,66 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) error {
 	if e := validCredentials(v.Username, v.Password); e != nil {
 		return e
 	}
-	conn, e := s.db.Conn(r.Context())
-	if e != nil {
-		return e
-	}
-	defer conn.Close()
-	var lock int
-	if e = conn.QueryRowContext(r.Context(), "SELECT GET_LOCK('reader_admin_setup',5)").Scan(&lock); e != nil {
-		return e
-	}
-	if lock != 1 {
-		return fail(409, "BUSY", "初始化正在执行")
-	}
-	defer conn.ExecContext(r.Context(), "SELECT RELEASE_LOCK('reader_admin_setup')")
-	var n int
-	if e = conn.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM users").Scan(&n); e != nil {
-		return e
-	}
-	if n != 0 {
-		return fail(409, "INITIALIZED", "系统已经初始化")
-	}
-	hash, e := bcrypt.GenerateFromPassword([]byte(v.Password), 12)
-	if e != nil {
-		return e
-	}
 	u := User{ID: id(), Username: v.Username, Role: "admin", Status: "active", CreatedAt: time.Now().UTC()}
-	_, e = conn.ExecContext(r.Context(), "INSERT INTO users(id,username,password_hash,role,status,must_change) VALUES(?,?,?,'admin','active',FALSE)", u.ID, u.Username, string(hash))
-	if e != nil {
-		return e
+	var e error
+	if s.isSQLite() {
+		s.mu.Lock()
+		var n int
+		if e = s.db.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM users").Scan(&n); e != nil {
+			s.mu.Unlock()
+			return e
+		}
+		if n != 0 {
+			s.mu.Unlock()
+			return fail(409, "INITIALIZED", "系统已经初始化")
+		}
+		hash, e := bcrypt.GenerateFromPassword([]byte(v.Password), 12)
+		if e != nil {
+			s.mu.Unlock()
+			return e
+		}
+		_, e = s.db.ExecContext(r.Context(), "INSERT INTO users(id,username,password_hash,role,status,must_change) VALUES(?,?,?,'admin','active',FALSE)", u.ID, u.Username, string(hash))
+		s.mu.Unlock()
+		if e != nil {
+			return e
+		}
+	} else {
+		conn, e := s.db.Conn(r.Context())
+		if e != nil {
+			return e
+		}
+		var lock int
+		if e = conn.QueryRowContext(r.Context(), "SELECT GET_LOCK('reader_admin_setup',5)").Scan(&lock); e != nil {
+			conn.Close()
+			return e
+		}
+		if lock != 1 {
+			conn.Close()
+			return fail(409, "BUSY", "初始化正在执行")
+		}
+		release := func() {
+			_, _ = conn.ExecContext(r.Context(), "SELECT RELEASE_LOCK('reader_admin_setup')")
+			_ = conn.Close()
+		}
+		var n int
+		if e = conn.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM users").Scan(&n); e != nil {
+			release()
+			return e
+		}
+		if n != 0 {
+			release()
+			return fail(409, "INITIALIZED", "系统已经初始化")
+		}
+		hash, e := bcrypt.GenerateFromPassword([]byte(v.Password), 12)
+		if e != nil {
+			release()
+			return e
+		}
+		_, e = conn.ExecContext(r.Context(), "INSERT INTO users(id,username,password_hash,role,status,must_change) VALUES(?,?,?,'admin','active',FALSE)", u.ID, u.Username, string(hash))
+		release()
+		if e != nil {
+			return e
+		}
 	}
 	if e = s.issueSession(w, r, u); e != nil {
 		return e
@@ -313,7 +345,7 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer tx.Rollback()
 	// Lock all users in a stable order: serializes last-admin checks across requests.
-	rows, e := tx.QueryContext(r.Context(), "SELECT id,role,status FROM users ORDER BY id FOR UPDATE")
+	rows, e := tx.QueryContext(r.Context(), "SELECT id,role,status FROM users ORDER BY id"+s.forUpdateClause())
 	if e != nil {
 		return e
 	}

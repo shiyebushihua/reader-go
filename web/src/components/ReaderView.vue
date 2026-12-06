@@ -41,7 +41,7 @@ import {
   Plus,
   Languages
 } from 'lucide-vue-next'
-import { api, ApiError, id, message, getExportUrl } from '../api'
+import { api, ApiError, id, message, getExportUrl, streamSearch } from '../api'
 import { toTraditional, toSimplified } from '../chinese'
 import type { Book, Chapter, ChapterContent, Progress, Bookmark, Settings, SearchResult, Source, BookSourceCandidate, PurifyRule, BookCacheStatus } from '../types'
 import { settingLimits, settingsError } from '../validation'
@@ -103,9 +103,22 @@ const changeSourceLoading = ref(false)
 const changeSourceSubmitting = ref(false)
 const changeSourceResults = ref<SearchResult[]>([])
 const changeSourceError = ref('')
+const changeSourceProgress = ref({ completed: 0, total: 0 })
+let changeSourceAbort: AbortController | null = null
 const sourcesMap = ref<Record<string, string>>({})
 const enabledSourceIds = ref<string[]>([])
 const lastDayTheme = ref('sepia')
+
+const currentSourceName = computed(() => {
+  if (book.value?.sourceName) return book.value.sourceName
+  if (!book.value?.sourceId) return ''
+  return sourcesMap.value[book.value.sourceId] || ''
+})
+
+function isCurrentSourceItem(item: SearchResult): boolean {
+  if (!book.value) return false
+  return item.sourceId === book.value.sourceId && (!book.value.url || item.url === book.value.url)
+}
 
 // Feature: Real-time Clock, Battery & Screen WakeLock
 const cachedChapterIds = ref<Set<string>>(new Set())
@@ -261,28 +274,44 @@ function addPurifyRule() {
 function removePurifyRule(id: string) {
   purifyRules.value = purifyRules.value.filter(r => r.id !== id)
 }
-function applyPurify(text: string): string {
-  let res = text
+const compiledPurifyRules = computed(() => {
+  const out: Array<{ isRegex: boolean; regex?: RegExp; pattern: string; replacement: string }> = []
   for (const rule of purifyRules.value) {
     if (!rule.enabled || !rule.pattern) continue
-    try {
-      if (rule.isRegex) {
-        const re = new RegExp(rule.pattern, 'g')
-        res = res.replace(re, rule.replacement || '')
-      } else {
-        res = res.replaceAll(rule.pattern, rule.replacement || '')
-      }
-    } catch {}
+    if (rule.isRegex) {
+      try {
+        out.push({ isRegex: true, regex: new RegExp(rule.pattern, 'g'), pattern: rule.pattern, replacement: rule.replacement || '' })
+      } catch {}
+    } else {
+      out.push({ isRegex: false, pattern: rule.pattern, replacement: rule.replacement || '' })
+    }
+  }
+  return out
+})
+
+function applyPurify(text: string): string {
+  let res = text
+  for (const rule of compiledPurifyRules.value) {
+    if (rule.isRegex && rule.regex) {
+      res = res.replace(rule.regex, rule.replacement)
+    } else {
+      res = res.replaceAll(rule.pattern, rule.replacement)
+    }
   }
   return res.trim()
 }
 
 const paragraphs = computed(() => {
   if (!content.value?.content) return []
-  return content.value.content
+  const list = content.value.content
     .split(/\r?\n+/)
     .map(p => convertText(applyPurify(p.trim())))
     .filter(p => p.length > 0)
+  const heading = currentChapterName.value.replace(/\s+/g, '')
+  if (list.length > 1 && heading && list[0].replace(/\s+/g, '') === heading) {
+    list.shift()
+  }
+  return list
 })
 
 // Feature: Web Speech API Audio Reader (TTS)
@@ -477,20 +506,43 @@ function toggleNightMode() {
 }
 
 async function load() {
-  loading.value = true
   error.value = ''
   loadLocalPrefs()
-  try {
-    const [b, c, p, m, s] = await Promise.all([
-      api<Book>(path),
-      api<Chapter[]>(`${path}/chapters`),
-      api<Progress | null>(`${path}/progress`),
-      api<Bookmark[]>(`${path}/bookmarks`),
-      api<Partial<Settings>>('/settings')
-    ])
-    book.value = b
-    chapters.value = c || []
-    bookmarks.value = m || []
+
+  // 1. Instant local hydration: render cached book + chapter immediately without waiting for network
+  let hydrated = false
+  const [cachedBook, cachedChapters] = await Promise.all([
+    getBook(props.bookId),
+    getChapters(props.bookId)
+  ])
+  if (cachedBook && cachedChapters && cachedChapters.length > 0) {
+    book.value = cachedBook
+    chapters.value = cachedChapters
+    version.value = cachedBook.progress?.version || 0
+    const localTarget = props.initialChapter || cachedBook.progress?.chapterId || cachedChapters[0]?.id
+    if (localTarget) {
+      const localContent = await getChapterContent(props.bookId, localTarget)
+      if (localContent && localContent.content) {
+        content.value = {
+          id: localContent.chapterId,
+          title: localContent.title,
+          content: localContent.content,
+          format: 'text'
+        }
+        isFromCache.value = true
+        hydrated = true
+        chapterLoading.value=false;loading.value=false;await restore(cachedBook.progress?.chapterId === localTarget ? cachedBook.progress.position : 0)
+        prefetchNextChapter(localTarget).catch(() => {})
+      }
+    }
+  }
+  if (!hydrated) {
+    loading.value = true
+  }
+
+  // 2. Non-blocking secondary metadata (bookmarks, settings, sources) — never blocks opening the book
+  api<Bookmark[]>(`${path}/bookmarks`).then(m => { bookmarks.value = m || [] }).catch(() => {})
+  api<Partial<Settings>>('/settings').then(s => {
     if (s) {
       if (s.fontSize) prefs.fontSize = s.fontSize
       if (s.lineHeight) prefs.lineHeight = s.lineHeight
@@ -499,35 +551,40 @@ async function load() {
         prefs.theme = mapBackendToTheme(s.theme)
       }
     }
+  }).catch(() => {})
+  loadSourcesList()
+
+  // 3. Critical path: fetch book + chapters (book already includes latest progress)
+  try {
+    const [b, c] = await Promise.all([
+      api<Book>(path),
+      api<Chapter[]>(`${path}/chapters`)
+    ])
+    book.value = b
+    chapters.value = c || []
+    const p = b.progress
     version.value = p?.version || 0
     saveBook(b).catch(() => {})
     saveChapters(b.id, chapters.value).catch(() => {})
     const chapter = props.initialChapter || p?.chapterId || chapters.value[0]?.id
     if (chapter) {
-      await openChapter(chapter, p?.chapterId === chapter ? p.position : 0, false)
-    }
-    loadSourcesList()
-  } catch (e) {
-    const cachedBook = await getBook(props.bookId)
-    const cachedChapters = await getChapters(props.bookId)
-    if (cachedBook && cachedChapters && cachedChapters.length > 0) {
-      book.value = cachedBook
-      chapters.value = cachedChapters
-      bookmarks.value = []
-      const chapter = props.initialChapter || cachedBook.progress?.chapterId || cachedChapters[0]?.id
-      if (chapter) {
-        await openChapter(chapter, cachedBook.progress?.chapterId === chapter ? cachedBook.progress.position : 0, false)
+      if (!hydrated || content.value?.id !== chapter) {
+        await openChapter(chapter, p?.chapterId === chapter ? p.position : 0, false)
       }
     } else {
-      error.value = message(e)
+      loading.value = false
     }
-    loading.value = false
+  } catch (e) {
+    if (!hydrated) {
+      error.value = `打开书籍失败：${message(e)}`
+      loading.value = false
+    }
   }
 }
 
 async function loadSourcesList() {
   try {
-    const srcs = await api<Source[]>('/sources')
+    const srcs = await api<Source[]>('/sources?brief=1')
     if (Array.isArray(srcs)) {
       const map: Record<string, string> = {}
       const ids: string[] = []
@@ -625,8 +682,10 @@ function scrollToSlidePage(page: number, smooth = true) {
 
 async function prefetchNextChapter(currentChapterId: string) {
   const currIdx = chapters.value.findIndex(c => c.id === currentChapterId)
-  if (currIdx >= 0 && currIdx < chapters.value.length - 1) {
-    const nextChap = chapters.value[currIdx + 1]
+  if (currIdx < 0) return
+  for (let offset = 1; offset <= 2; offset++) {
+    if (currIdx + offset >= chapters.value.length) break
+    const nextChap = chapters.value[currIdx + offset]
     if (nextChap && nextChap.id) {
       try {
         const cached = await getChapterContent(props.bookId, nextChap.id)
@@ -646,8 +705,28 @@ async function openChapter(chapterId: string, ratio = 0, save = true) {
   if (save && dirty.value && !(await saveProgress())) return
   clearTimeout(timer)
   lastTargetChapterId.value = chapterId
-  chapterLoading.value = true
   error.value = ''
+
+  // Cache-first instant render (0ms flip when prefetched or offline-cached)
+  const localCached = await getChapterContent(props.bookId, chapterId)
+  if (localCached && localCached.content) {
+    content.value = {
+      id: localCached.chapterId,
+      title: localCached.title,
+      content: localCached.content,
+      format: 'text'
+    }
+    isFromCache.value = true
+    panel.value = ''
+    chapterLoading.value=false;loading.value=false;await restore(ratio)
+    dirty.value = true
+    savedLabel.value = '待保存'
+    if (active) timer = setTimeout(() => saveProgress(), 1500)
+    prefetchNextChapter(chapterId).catch(() => {})
+    return
+  }
+
+  chapterLoading.value = true
   try {
     const next = await api<ChapterContent>(`${path}/chapters/${id(chapterId)}`)
     content.value = next
@@ -661,24 +740,7 @@ async function openChapter(chapterId: string, ratio = 0, save = true) {
     saveChapterContent(props.bookId, chapterId, chapTitle, next.content).catch(() => {})
     prefetchNextChapter(chapterId).catch(() => {})
   } catch (e) {
-    const cached = await getChapterContent(props.bookId, chapterId)
-    if (cached) {
-      content.value = {
-        id: cached.chapterId,
-        title: cached.title,
-        content: cached.content,
-        format: 'text'
-      }
-      isFromCache.value = true
-      error.value = ''
-      panel.value = ''
-      chapterLoading.value=false;loading.value=false;await restore(ratio)
-      dirty.value = true
-      savedLabel.value = '待保存'
-      if (active) timer = setTimeout(() => saveProgress(), 1500)
-    } else {
-      error.value = message(e)
-    }
+    error.value = `加载章节失败：${message(e)}`
   } finally {
     chapterLoading.value = false
   }
@@ -821,6 +883,9 @@ function onTouchEnd(e: TouchEvent) {
 
 // Fullscreen Click Area Navigation
 function onReaderBodyClick(e: MouseEvent) {
+  if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) {
+    return
+  }
   const target = e.target as HTMLElement
   if (target.closest('button, a, input, select, textarea, .reader-floating-header, .reader-floating-footer, .reader-drawer, .chapter-navigation, .modal-backdrop, .modal-card, .drawer-drag-bar')) {
     return
@@ -851,7 +916,16 @@ function onReaderBodyClick(e: MouseEvent) {
   showControls.value = !showControls.value
 }
 
-// Change Source Logic
+// Change Source Logic (SSE streaming across all enabled sources)
+function closeChangeSourceModal() {
+  if (changeSourceAbort) {
+    changeSourceAbort.abort()
+    changeSourceAbort = null
+  }
+  changeSourceLoading.value = false
+  changeSourceOpen.value = false
+}
+
 async function openChangeSourceModal() {
   changeSourceOpen.value = true
   changeSourceError.value = ''
@@ -859,56 +933,94 @@ async function openChangeSourceModal() {
   await executeSearchSources()
 }
 
+function rankChangeSource(list: SearchResult[]): SearchResult[] {
+  const targetTitle = (book.value?.title || '').trim().toLowerCase()
+  const targetAuthor = (book.value?.author || '').trim().toLowerCase()
+  const score = (r: SearchResult) => {
+    let s = 0
+    const t = (r.title || '').trim().toLowerCase()
+    const a = (r.author || '').trim().toLowerCase()
+    if (isCurrentSourceItem(r)) s += 500
+    if (t === targetTitle) s += 100
+    else if (targetTitle && t.includes(targetTitle)) s += 50
+    if (targetAuthor && a && (a === targetAuthor || a.includes(targetAuthor) || targetAuthor.includes(a))) s += 40
+    if (r.latestChapter) s += 10
+    return s
+  }
+  return [...list].sort((a, b) => score(b) - score(a))
+}
+
 async function executeSearchSources() {
-  if (!changeSourceQuery.value.trim()) return
+  const kw = changeSourceQuery.value.trim()
+  if (!kw) return
+  if (changeSourceAbort) {
+    changeSourceAbort.abort()
+    changeSourceAbort = null
+  }
   changeSourceLoading.value = true
   changeSourceError.value = ''
+  changeSourceResults.value = []
+  changeSourceProgress.value = { completed: 0, total: 0 }
+  const abort = new AbortController()
+  changeSourceAbort = abort
+  let failedSources = 0
+  let timeoutSources = 0
   try {
-    if (changeSourceQuery.value.trim() === (book.value?.title || '').trim()) {
-      try {
-        const candidates = await api<BookSourceCandidate[]>(`${path}/sources`)
-        if (Array.isArray(candidates) && candidates.length > 0) {
-          changeSourceResults.value = candidates.map(c => ({
-            sourceId: c.sourceId,
-            title: c.title,
-            author: c.author,
-            url: c.bookUrl || '',
-            cover: c.cover || '',
-            intro: '',
-            latestChapter: c.latestChapter
-          }))
-          changeSourceLoading.value = false
-          return
+    const seen = new Set<string>()
+    await streamSearch(
+      { keyword: kw, timeoutSeconds: 15 },
+      {
+        onStart: (data) => {
+          changeSourceProgress.value = { completed: 0, total: data.total }
+          if (data.total === 0) {
+            changeSourceError.value = '当前暂无已启用的个人书源，请先前往「书源管理」导入并启用书源。'
+          }
+        },
+        onProgress: (p) => {
+          changeSourceProgress.value = { completed: p.completed, total: p.total }
+          if (p.sourceId && p.sourceName && !sourcesMap.value[p.sourceId]) {
+            sourcesMap.value[p.sourceId] = p.sourceName
+          }
+          if (p.status === 'timeout') timeoutSources++
+          else if (p.status === 'error') failedSources++
+          if (p.results && p.results.length > 0) {
+            const merged = [...changeSourceResults.value]
+            let added = false
+            for (const item of p.results) {
+              const k = `${item.sourceId}:${item.url}`
+              if (!seen.has(k)) {
+                seen.add(k)
+                merged.push(item)
+                added = true
+              }
+            }
+            if (added) {
+              changeSourceResults.value = rankChangeSource(merged)
+            }
+          }
+        },
+        onDone: () => {
+          if (!changeSourceResults.value.length && changeSourceProgress.value.total > 0) {
+            changeSourceError.value = `已检索 ${changeSourceProgress.value.total} 个书源，未找到匹配结果（超时 ${timeoutSources} 个、失败 ${failedSources} 个）。可修改关键词重试。`
+          }
         }
-      } catch {}
-    }
-    if (!enabledSourceIds.value.length) {
-      await loadSourcesList()
-    }
-    const sourceIds = enabledSourceIds.value.slice(0, 50)
-    if (!sourceIds.length) {
-      changeSourceError.value = '当前暂无已启用的个人书源，请先前往「书源管理」导入并启用书源。'
-      return
-    }
-    const results = await api<SearchResult[]>('/search', 'POST', {
-      keyword: changeSourceQuery.value.trim(),
-      sourceIds,
-      timeoutSeconds: 15
-    })
-    changeSourceResults.value = (results || []).sort((a, b) => {
-      const aExact = a.title === book.value?.title ? 1 : 0
-      const bExact = b.title === book.value?.title ? 1 : 0
-      return bExact - aExact
-    })
+      },
+      abort.signal
+    )
   } catch (e) {
-    changeSourceError.value = message(e)
+    if (!abort.signal.aborted) {
+      changeSourceError.value = `换源检索失败：${message(e)}`
+    }
   } finally {
-    changeSourceLoading.value = false
+    if (changeSourceAbort === abort) {
+      changeSourceAbort = null
+      changeSourceLoading.value = false
+    }
   }
 }
 
 async function applyChangeSource(result: SearchResult) {
-  if (changeSourceSubmitting.value) return
+  if (changeSourceSubmitting.value || isCurrentSourceItem(result)) return
   changeSourceSubmitting.value = true
   changeSourceError.value = ''
   try {
@@ -917,8 +1029,8 @@ async function applyChangeSource(result: SearchResult) {
       url: result.url,
       currentChapterTitle: currentChapterName.value
     })
-    notice.value = `已切换至「${res.sourceName || '新书源'}」`
-    changeSourceOpen.value = false
+    notice.value = `已切换至「${res.sourceName || result.sourceName || '新书源'}」`
+    closeChangeSourceModal()
     setTimeout(() => { notice.value = '' }, 3500)
     // Reload book metadata and chapters
     const [b, c] = await Promise.all([
@@ -933,7 +1045,7 @@ async function applyChangeSource(result: SearchResult) {
       await openChapter(chapters.value[0].id, 0, false)
     }
   } catch (e) {
-    changeSourceError.value = message(e)
+    changeSourceError.value = `切换书源失败：${message(e)}`
   } finally {
     changeSourceSubmitting.value = false
   }
@@ -1165,7 +1277,6 @@ function adjustParaSpacing(delta: number) {
   const next = Math.round((prefs.paraSpacing + delta) * 10) / 10
   prefs.paraSpacing = Math.min(2.5, Math.max(0.4, next))
   saveLocalPrefs()
-  saveLocalPrefs()
 }
 
 function adjustLetterSpacing(delta: number) {
@@ -1183,6 +1294,15 @@ watch(
 )
 
 watch(
+  () => props.initialChapter,
+  (nextChapter) => {
+    if (nextChapter && nextChapter !== content.value?.id && !loading.value) {
+      void openChapter(nextChapter, 0, false)
+    }
+  }
+)
+
+watch(
   () => prefs.theme,
   () => {
     saveLocalPrefs()
@@ -1192,6 +1312,10 @@ watch(
 let readingResizeObserver: ResizeObserver | undefined
 function handleResize() {
   if (prefs.pageMode === 'slide' && content.value) void restore(position.value)
+}
+
+function onFullscreenChange() {
+  isFullscreen.value = !!document.fullscreenElement
 }
 
 onMounted(() => {
@@ -1206,9 +1330,7 @@ onMounted(() => {
   readingResizeObserver = new ResizeObserver(handleResize)
   if (scroller.value) readingResizeObserver.observe(scroller.value)
   document.fonts?.addEventListener('loadingdone', handleResize)
-  document.addEventListener('fullscreenchange', () => {
-    isFullscreen.value = !!document.fullscreenElement
-  })
+  document.addEventListener('fullscreenchange', onFullscreenChange)
 })
 
 onUnmounted(() => {
@@ -1224,6 +1346,7 @@ onUnmounted(() => {
   window.removeEventListener('resize', handleResize)
   readingResizeObserver?.disconnect()
   document.fonts?.removeEventListener('loadingdone', handleResize)
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
 })
 
 defineExpose({canLeave})
@@ -1323,20 +1446,17 @@ defineExpose({canLeave})
           title="听书"
         >
           <Headphones :size="17" />
-          <Headphones :size="17" />
         </button>
 
         <!-- Export Book TXT Button (Desktop) -->
         <a
-          class="button desktop-only"
+          class="reader-header-icon-link desktop-only"
           :href="getExportUrl(props.bookId)"
           target="_blank"
           aria-label="导出TXT"
           title="导出TXT"
-          style="text-decoration: none; padding: 0 10px; display: inline-flex; align-items: center; gap: 4px;"
         >
-          <Download :size="16" />
-          <span class="tool-label">导出</span>
+          <Download :size="17" />
         </a>
 
         <!-- Settings Button -->
@@ -1893,16 +2013,17 @@ defineExpose({canLeave})
       </aside>
 
       <!-- Change Source Dialog Modal -->
-      <div v-if="changeSourceOpen" class="modal-backdrop" @click="changeSourceOpen = false">
+      <div v-if="changeSourceOpen" class="modal-backdrop" @click="closeChangeSourceModal">
         <div class="modal-card change-source-dialog" @click.stop>
           <div class="modal-header">
             <div>
               <h3>换源</h3>
               <p class="muted" style="font-size: 13px; margin-top: 2px;">
                 《{{ book?.title }}》
+                <span class="current-source-pill">当前书源：{{ currentSourceName || '未知书源' }}</span>
               </p>
             </div>
-            <button class="icon-button" @click="changeSourceOpen = false" aria-label="关闭换源">
+            <button class="icon-button" @click="closeChangeSourceModal" aria-label="关闭换源">
               <X :size="18" />
             </button>
           </div>
@@ -1917,8 +2038,13 @@ defineExpose({canLeave})
             <button class="primary" :disabled="changeSourceLoading" @click="executeSearchSources">
               <LoaderCircle v-if="changeSourceLoading" class="spin" :size="15" />
               <Search v-else :size="15" />
-              <span>搜索</span>
+              <span>{{ changeSourceLoading ? '检索中' : '搜索' }}</span>
             </button>
+          </div>
+
+          <div v-if="changeSourceLoading && changeSourceProgress.total > 0" class="change-source-progress muted">
+            <LoaderCircle class="spin" :size="14" />
+            <span>正在实时检索书源 {{ changeSourceProgress.completed }} / {{ changeSourceProgress.total }}（已发现 {{ changeSourceResults.length }} 个匹配）</span>
           </div>
 
           <div v-if="changeSourceError" class="error message-box" style="margin-bottom: 12px;">
@@ -1928,9 +2054,9 @@ defineExpose({canLeave})
 
           <!-- Source Candidates List -->
           <div class="change-source-body">
-            <div v-if="changeSourceLoading" class="empty" style="padding: 40px 0;">
+            <div v-if="changeSourceLoading && !changeSourceResults.length" class="empty" style="padding: 40px 0;">
               <LoaderCircle class="spin" :size="28" />
-              <p class="muted" style="margin-top: 10px;">正在检索…</p>
+              <p class="muted" style="margin-top: 10px;">正在检索可用书源…</p>
             </div>
 
             <div v-else-if="!changeSourceResults.length" class="empty" style="padding: 40px 0;">
@@ -1951,7 +2077,7 @@ defineExpose({canLeave})
                   <div class="source-title-row">
                     <strong>{{ item.title }}</strong>
                     <span v-if="item.author" class="source-author">作者：{{ item.author }}</span>
-                    <span v-if="book?.sourceId === item.sourceId" class="current-badge">当前在用</span>
+                    <span v-if="isCurrentSourceItem(item)" class="current-badge">当前在用</span>
                   </div>
                   <p v-if="item.latestChapter" class="source-latest-chapter" style="font-size: 12px; color: var(--accent); margin: 2px 0 0;">
                     最新：{{ item.latestChapter }}
@@ -1961,11 +2087,11 @@ defineExpose({canLeave})
                 </div>
                 <button
                   class="source-action-btn"
-                  :disabled="changeSourceSubmitting || book?.sourceId === item.sourceId"
+                  :disabled="changeSourceSubmitting || isCurrentSourceItem(item)"
                   @click.stop="applyChangeSource(item)"
                 >
                   <LoaderCircle v-if="changeSourceSubmitting" class="spin" :size="14" />
-                  <span v-else>{{ book?.sourceId === item.sourceId ? '使用中' : '切换此源' }}</span>
+                  <span v-else>{{ isCurrentSourceItem(item) ? '使用中' : '切换此源' }}</span>
                 </button>
               </div>
             </div>

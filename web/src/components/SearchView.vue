@@ -33,6 +33,7 @@ interface SourceStatus {
   name: string
   status: 'pending' | 'searching' | 'success' | 'error' | 'timeout'
   count: number
+  error?: string
 }
 
 const sources = ref<Source[]>([])
@@ -260,7 +261,7 @@ async function load() {
   error.value = ''
   try {
     const [srcList, bookList] = await Promise.all([
-      api<Source[]>('/sources'),
+      api<Source[]>('/sources?brief=1&enabled=true'),
       api<Book[]>('/books').catch(() => [] as Book[])
     ])
     sources.value = srcList || []
@@ -273,7 +274,7 @@ async function load() {
     added.value = shelfMap
     applyPreset('all')
   } catch (e) {
-    error.value = message(e)
+    error.value = `加载书源列表失败：${message(e)}`
   } finally {
     loading.value = false
   }
@@ -390,9 +391,14 @@ async function search() {
     return
   }
   const kw = keyword.value.trim()
-  if (!kw || !selected.value.length) return
+  if (!kw) return
+  if (!loading.value && activePreset.value !== 'all' && !selected.value.length) {
+    error.value = '当前筛选范围内没有可用书源，请切换为「全部可用源」或在书源管理中启用书源。'
+    return
+  }
 
-  const targetIds = selected.value.slice(0, 1000)
+  const useAllEnabled = activePreset.value === 'all' || (loading.value && !selected.value.length)
+  const targetIds = useAllEnabled ? undefined : selected.value.slice(0, 1000)
 
   searching.value = true
   stopped.value = false
@@ -402,12 +408,12 @@ async function search() {
   resultPage.value = 1
   searchedKeyword.value = kw
   completedSources.value = 0
-  totalSources.value = targetIds.length
+  totalSources.value = targetIds ? targetIds.length : enabled.value.length
   searchSeconds.value = 0
   sourceFilter.value = 'hasBooks'
 
   const statuses: Record<string, SourceStatus> = {}
-  for (const sid of targetIds) {
+  for (const sid of (targetIds || selected.value)) {
     const s = sources.value.find(item => item.id === sid)
     statuses[sid] = {
       id: sid,
@@ -432,14 +438,26 @@ async function search() {
       {
         onStart: (data: StreamSearchStart) => {
           totalSources.value = data.total
+          if (data.total === 0) {
+            error.value = '当前没有已启用的书源，请先前往「书源管理」导入并启用书源。'
+          }
         },
         onProgress: (p: StreamSearchProgress) => {
           completedSources.value = p.completed
           currentSearchingSource.value = p.sourceName
-          const target = sourceStatuses.value[p.sourceId]
-          if (target) {
+          if (!sourceStatuses.value[p.sourceId]) {
+            sourceStatuses.value[p.sourceId] = {
+              id: p.sourceId,
+              name: p.sourceName || p.sourceId,
+              status: p.status,
+              count: p.count ?? 0,
+              error: p.error
+            }
+          } else {
+            const target = sourceStatuses.value[p.sourceId]
             target.status = p.status
             if (p.count !== undefined) target.count = p.count
+            if (p.error) target.error = p.error
           }
 
           if (p.results && p.results.length > 0) {
@@ -469,6 +487,14 @@ async function search() {
             timerId = null
           }
           abortCtrl = null
+          if (!results.value.length && totalSources.value > 0) {
+            const list = Object.values(sourceStatuses.value)
+            const timeoutCnt = list.filter(s => s.status === 'timeout').length
+            const errCnt = list.filter(s => s.status === 'error').length
+            if (timeoutCnt + errCnt > 0) {
+              error.value = `已检索 ${totalSources.value} 个书源，未找到匹配书籍（其中 ${timeoutCnt} 个超时、${errCnt} 个连接或解析失败，可在书源管理中探测清理失效书源）。`
+            }
+          }
         }
       },
       abortCtrl.signal
@@ -549,12 +575,25 @@ async function readNow(result: SearchResult) {
   }
 }
 
+function applyHashQuery() {
+  const hash = location.hash || ''
+  const qIdx = hash.indexOf('?')
+  if (qIdx < 0) return
+  const params = new URLSearchParams(hash.slice(qIdx + 1))
+  const q = params.get('q')?.trim()
+  if (q && q !== keyword.value) {
+    keyword.value = q
+  }
+}
+
 onMounted(() => {
+  applyHashQuery()
   load()
 })
 
 // Cached searches keep their results and in-flight request, not global UI handlers.
 onActivated(() => {
+  applyHashQuery()
   window.addEventListener('keydown', handleKeydown)
 })
 onDeactivated(() => {
@@ -614,7 +653,7 @@ onUnmounted(() => {
         v-else
         type="submit"
         class="primary search-main-btn"
-        :disabled="loading || !selected.length || !keyword.trim()"
+        :disabled="!keyword.trim() || (!loading && activePreset !== 'all' && !selected.length)"
       >
         <span>搜索</span>
         <ArrowRight :size="18" />

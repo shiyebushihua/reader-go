@@ -2000,11 +2000,35 @@ strong, h1, h2, h3, p, a, small {
 .auth-story {
   display: flex;
   flex-direction: column;
-  background: linear-gradient(160deg, #1f2723 0%, #151b18 100%);
+  background: radial-gradient(circle at 20% 20%, rgba(56, 112, 85, 0.35), transparent 55%), linear-gradient(160deg, #1b2420 0%, #111715 100%);
   color: #f1ecdc;
   padding: 56px clamp(36px, 6vw, 100px);
   position: relative;
   box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.08);
+}
+
+.auth-story .brand {
+  color: #f8fafc;
+}
+
+.auth-story .brand small {
+  color: #cbd5e1;
+}
+
+.auth-highlights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+}
+
+.auth-highlights span {
+  padding: 6px 14px;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 13px;
+  color: #e2e8f0;
 }
 
 .auth-quote {
@@ -2033,10 +2057,58 @@ strong, h1, h2, h3, p, a, small {
 
 .auth-form {
   width: 100%;
-  max-width: 380px;
+  max-width: 420px;
   display: grid;
   min-width: 0;
-  gap: 24px;
+  gap: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  padding: 36px 32px;
+  box-shadow: var(--shadow-modal);
+}
+
+.auth-form-head h2 {
+  margin: 0 0 6px;
+  font-size: 24px;
+  color: var(--ink);
+}
+
+.auth-form-head p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.input-with-toggle {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.input-with-toggle input {
+  width: 100%;
+  padding-right: 44px;
+}
+
+.input-toggle-btn {
+  position: absolute;
+  right: 6px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.input-toggle-btn:hover {
+  color: var(--ink);
+  background: var(--surface-hover);
 }
 
 .auth-form h2 {
@@ -2141,10 +2213,20 @@ strong, h1, h2, h3, p, a, small {
 
 .table-wrap {
   overflow-x: auto;
+  max-width: 100%;
   border: 1px solid var(--line);
   border-radius: var(--radius-xl);
   background: var(--surface);
   box-shadow: var(--shadow-card);
+}
+
+.table-wrap table {
+  min-width: 540px;
+}
+
+.table-wrap th,
+.table-wrap td {
+  white-space: nowrap;
 }
 
 table {
@@ -3986,10 +4068,13 @@ tr:last-child td {
   .sidebar .brand-symbol { width: 34px; height: 34px; }
   .sidebar .app-version-tag { margin: 0; font-size: 10px; padding: 3px 8px; }
   .sidebar .sidebar-bottom { display: none; }
-  .sidebar nav { gap: 4px; }
-  .sidebar nav > a { min-height: 44px; padding: 8px; gap: 6px; }
+  .sidebar nav { gap: 4px; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 2px; }
+  .sidebar nav::-webkit-scrollbar { display: none; }
+  .sidebar nav > a { flex: 0 0 auto; min-height: 44px; padding: 8px 12px; gap: 6px; white-space: nowrap; }
   .mobile-account-menu { display: block; position: fixed; top: 10px; right: 16px; z-index: 110; }
-  .mobile-account-menu summary { min-height: 44px; display: flex; align-items: center; justify-content: center; padding: 0 10px; cursor: pointer; color: var(--ink); font-size: 13px; list-style: none; }
+  .mobile-account-menu summary { min-height: 36px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 0 12px; cursor: pointer; color: var(--ink); font-size: 13px; font-weight: 500; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-full); box-shadow: var(--shadow-subtle); list-style: none; }
+  .mobile-account-menu summary::after { content: '▾'; font-size: 11px; color: var(--muted); }
+  .mobile-account-menu[open] summary::after { content: '▴'; }
   .mobile-account-menu summary::-webkit-details-marker { display: none; }
   .mobile-account-panel { position: absolute; right: 0; top: 48px; width: 180px; padding: 12px; display: grid; gap: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-card); }
   .mobile-account-panel strong { overflow-wrap: anywhere; padding: 4px 8px; font-size: 13px; }
@@ -4833,6 +4918,7 @@ tr:last-child td {
 }
 
 .file-picker input[type="file"],
+.file-picker-trigger input[type="file"],
 .file-label input[type="file"] {
   display: none !important;
 }
@@ -5636,6 +5722,19 @@ tr:last-child td {
   transform: scale(1.05);
 }
 
+.sidebar .app-version-tag {
+  background: var(--surface-hover);
+  border-color: var(--line-strong);
+  color: var(--muted);
+}
+
+.sidebar .app-version-tag:hover,
+.sidebar .app-version-tag:focus-visible {
+  background: var(--accent-light);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .app-version-tag:active {
   transform: scale(0.96);
 }
@@ -6281,6 +6380,7 @@ tr:last-child td {
 }
 
 .toc-cached-badge {
+  flex: 0 0 auto !important;
   font-size: 10px;
   padding: 1px 6px;
   border-radius: 9999px;
@@ -6289,6 +6389,7 @@ tr:last-child td {
   margin-left: auto;
   margin-right: 6px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .is-night .toc-cached-badge {
@@ -6625,12 +6726,347 @@ tr:last-child td {
 .view-mode-toggle {
   display: inline-flex;
   align-items: center;
+  width: fit-content;
+  justify-self: start;
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   padding: 2px;
   gap: 2px;
   margin-right: 8px;
+}
+
+.current-source-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 2px 10px;
+  border-radius: var(--radius-full);
+  background: var(--accent-light);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.change-source-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 20px 0;
+  font-size: 12px;
+}
+
+/* ==========================================================================
+   Visual Hierarchy & Layout Polish (Round 6 Screenshot Critique Fixes)
+   ========================================================================== */
+
+/* 1. Compact Continue Reading Card on Desktop (no 65% empty right void) */
+.continue-card {
+  padding: 20px 24px;
+}
+
+.continue-card-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto;
+  column-gap: 24px;
+  row-gap: 6px;
+  align-items: center;
+}
+
+.continue-card-content .eyebrow {
+  grid-column: 1;
+  margin: 0;
+}
+
+.continue-card-content h2 {
+  grid-column: 1;
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.3;
+}
+
+.continue-card-content .continue-chapter-info {
+  grid-column: 1;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.continue-card-content .continue-progress-bar-wrap {
+  grid-column: 1;
+  max-width: 360px;
+  margin-top: 4px;
+}
+
+.continue-card-content .continue-action-row {
+  grid-column: 2;
+  grid-row: 1 / 5;
+  margin-top: 0;
+  justify-content: flex-end;
+}
+
+/* 2. Book Source Tag Pill (clean separation from book title) */
+.book-source-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--surface-hover);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.book-source-tag.duplicate-source {
+  background: var(--accent-light);
+  border-color: rgba(37, 99, 235, 0.25);
+  color: var(--accent);
+}
+
+/* 3. Book Detail Cover Title (prevent clipping "sample-novel" to "sam") & Chapter Grid Card */
+.book-detail .book-cover {
+  padding: 12px;
+}
+
+.book-detail .book-cover .cover-title {
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  -webkit-line-clamp: 3;
+}
+
+.book-detail .cache-status-bar {
+  width: fit-content;
+  min-width: 180px;
+  padding: 8px 14px;
+}
+
+.chapter-grid {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 12px;
+  gap: 6px 16px;
+}
+
+.chapter-grid > a {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.chapter-grid > a:hover {
+  background: var(--surface-hover);
+  color: var(--accent);
+}
+
+/* 4. Reader Header Uniform Export Icon & Bottom Clearance (prevent footer overlap) */
+.reader-header-icon-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-full);
+  color: var(--ink);
+  text-decoration: none;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.reader-header-icon-link:hover {
+  background: var(--surface-hover);
+  color: var(--accent);
+}
+
+.reading-scroll.mode-scroll .reading-paper {
+  padding-bottom: 160px;
+}
+
+/* 5. Refined Password Eye Toggle */
+.input-toggle-btn {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+@media (max-width: 768px) {
+  .continue-card-content {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 8px;
+  }
+  .continue-card-content .continue-action-row {
+    grid-column: 1;
+    grid-row: auto;
+    justify-content: flex-start;
+    margin-top: 4px;
+  }
+  /* Compact 2-row mobile library toolbar (put view-mode-toggle inline cleanly) */
+  .library-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 8px;
+    align-items: center;
+  }
+  .library-toolbar .search-input {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .library-toolbar .tabs {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .library-toolbar select {
+    grid-column: 1;
+    grid-row: 3;
+    min-height: 40px;
+  }
+  .library-toolbar .view-mode-toggle {
+    grid-column: 2;
+    grid-row: 3;
+    margin-right: 0;
+  }
+  .library-toolbar > .toolbar-controls > .icon-button {
+    grid-column: 3;
+    grid-row: 3;
+  }
+}
+
+@media (max-width: 768px) {
+  .sidebar nav {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+    padding-bottom: 2px;
+  }
+  .sidebar nav::-webkit-scrollbar {
+    display: none;
+  }
+  .sidebar nav > a {
+    flex: 0 0 auto !important;
+    white-space: nowrap !important;
+    min-height: 40px;
+    padding: 6px 12px;
+  }
+  .auth-form {
+    padding: 24px 20px;
+    border-radius: var(--radius-lg);
+  }
+  .book-grid {
+    gap: 12px;
+  }
+  .book-card .book-cover {
+    aspect-ratio: 3 / 3.6;
+    min-height: 128px;
+    max-height: 168px;
+    padding: 12px;
+  }
+  .book-card .book-cover .cover-title {
+    font-size: 14px;
+    line-height: 1.35;
+    -webkit-line-clamp: 3;
+    word-break: break-word;
+  }
+  .book-card .book-meta {
+    padding: 10px;
+    gap: 4px;
+  }
+  .reader-message {
+    margin: 56px 12px 0 !important;
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+}
+
+.continue-action-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.book-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.book-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-subtle);
+}
+
+.book-list-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.book-list-titles {
+  min-width: 0;
+  flex: 1;
+}
+
+.book-list-titles h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.book-list-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.book-list-progress {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.book-list-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 768px) {
+  .book-list-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 14px;
+  }
+  .book-list-main {
+    align-items: flex-start;
+  }
+  .book-list-actions {
+    justify-content: flex-end;
+  }
 }
 
 .view-mode-btn {

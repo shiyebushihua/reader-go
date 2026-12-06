@@ -1102,7 +1102,7 @@ onMounted(load)
         <p v-if="sourceQuery || sourceGroup || sourceEnabledFilter !== 'all'">
           未找到匹配书源。
         </p>
-        <p v-else>暂无书源。</p>
+        <p v-else class="muted">导入书源 JSON 或远程规则链接后即可开始搜书。</p>
         <div class="actions">
           <button v-if="sourceQuery || sourceGroup || sourceEnabledFilter !== 'all'" class="secondary" @click="sourceQuery = ''; sourceGroup = ''; sourceEnabledFilter = 'all'; handleFilterChange()">
             重置筛选

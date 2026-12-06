@@ -32,7 +32,7 @@ import (
 //go:embed schema.sql
 var schema string
 
-const Version = "0.0.26"
+const Version = "0.0.28"
 const DefaultVersion = Version
 
 type Config struct {
@@ -56,6 +56,20 @@ type attempt struct {
 type apiError struct {
 	status        int
 	code, message string
+}
+
+func (s *Server) isSQLite() bool {
+	if s.db != nil && strings.Contains(strings.ToLower(fmt.Sprintf("%T", s.db.Driver())), "sqlite") {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("READER_DB_DRIVER")), "sqlite")
+}
+
+func (s *Server) forUpdateClause() string {
+	if s.isSQLite() {
+		return ""
+	}
+	return " FOR UPDATE"
 }
 
 func (e *apiError) Error() string                 { return e.message }
@@ -373,10 +387,19 @@ func writeError(w http.ResponseWriter, e error) {
 	var ae *apiError
 	if !errors.As(e, &ae) {
 		slog.Error("request failed", "error", e.Error())
-		ae = &apiError{500, "INTERNAL", "操作失败，请稍后重试"}
+		errText := e.Error()
+		ae = &apiError{500, "INTERNAL", "服务端处理失败，请查看服务端日志或稍后重试"}
 		var me *mysql.MySQLError
 		if errors.As(e, &me) && me.Number == 1062 {
-			ae = &apiError{409, "DUPLICATE", "记录已存在"}
+			ae = &apiError{409, "DUPLICATE", "记录已存在，请勿重复操作"}
+		} else if strings.Contains(errText, "UNIQUE constraint failed") {
+			ae = &apiError{409, "DUPLICATE", "记录已存在，请勿重复操作"}
+		} else if errors.Is(e, context.DeadlineExceeded) {
+			ae = &apiError{504, "TIMEOUT", "请求处理超时，目标站点响应过慢或网络不稳定"}
+		} else if errors.Is(e, context.Canceled) {
+			ae = &apiError{499, "CANCELED", "请求已取消"}
+		} else if strings.Contains(errText, "database is locked") || strings.Contains(errText, "SQLITE_BUSY") {
+			ae = &apiError{503, "DB_BUSY", "数据库正忙，请稍后重试"}
 		}
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

@@ -2,7 +2,7 @@
 
 English | [简体中文](README_ZH.md)
 
-A modern, high-performance, self-hosted web reading service built with Go + Vue 3 + TypeScript, currently at stable version **v0.0.25**. Docker builds the frontend from source and embeds it into a single Go binary—no Node.js or JVM runtime is required in production.
+A modern, high-performance, self-hosted web reading service built with Go + Vue 3 + TypeScript, currently at stable version **v0.0.28**. Docker builds the frontend from source and embeds it into a single Go binary—no Node.js or JVM runtime is required in production.
 
 ---
 

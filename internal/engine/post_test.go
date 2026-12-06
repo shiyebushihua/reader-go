@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 )
@@ -41,8 +42,8 @@ func TestPostSearchRuleCompatibility(t *testing.T) {
 }
 
 func TestLiveSearch41nr(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping live network test in short mode")
+	if testing.Short() || os.Getenv("READER_LIVE_TESTS") != "1" {
+		t.Skip("skipping live external network test (set READER_LIVE_TESTS=1 to enable)")
 	}
 	ruleJSON := `{
 		"bookSourceUrl": "https://m.41nr.com",

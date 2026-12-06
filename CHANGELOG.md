@@ -2,6 +2,24 @@
 
 All notable changes to the Reader Go project will be documented in this file.
 
+## [v0.0.28] - 2026-12-06
+
+### 🐛 Fixes & Compatibility
+- **SQLite Full Compatibility**: Fixed `POST /api/v1/setup` (`GET_LOCK` + single-connection deadlock) and removed unsupported `FOR UPDATE` clauses in SQLite mode (`putProgress`, `updateUser`, `refreshBook`, `changeBookSource`).
+- **Import & Routing Fixes**: Fixed local `.txt`/`.epub` upload filename regex, `#/password` overlapping 404 view, `#/search?q=...` query routing & prefill, `BookView` change-source endpoint (`POST /change-source`), and local book source badge (`本地导入`).
+- **Offline Test Stability**: Gated live external network test `TestLiveSearch41nr` behind `READER_LIVE_TESTS=1`.
+
+### ⚡ Performance & Reading Experience
+- **Faster Book Opening**: Instant IndexedDB hydration for `ReaderView` and `BookView`, cache-first chapter loading with 2-chapter prefetch, and non-blocking secondary metadata requests.
+- **Fast Search & Streaming Change Source**: Added lightweight `GET /api/v1/sources?brief=1` (omitting heavy `rule` JSON), enabled immediate search without waiting for source list load, and upgraded Change Source in both Reader and Book Detail to SSE streaming with prominent current-source labeling.
+- **Better Diagnostics & Memory**: Improved backend error classification (SQLite duplicates, timeouts, busy DB, per-source SSE failure reasons), switched `getCachedChapterIds` from `getAll()` to `getAllKeys()`, pre-compiled purify regexes, fixed `fullscreenchange` listener leak, and expanded Simplified↔Traditional Chinese dictionary.
+
+### 🎨 UI & Mobile Polish
+- Refined external login/setup screen with atmospheric hero, elevated card, and password/token visibility toggles.
+- Polished desktop & mobile layouts: single-row scrollable mobile nav, compact mobile book cards & toolbar, framed Book Detail chapter grid, compact Continue Reading card, uniform Reader header icons, TOC cached pill fix, and list view card framing.
+
+---
+
 ## [v0.0.26] - 2026-11-01
 
 ### 🚀 Mobile Source Management Refinement

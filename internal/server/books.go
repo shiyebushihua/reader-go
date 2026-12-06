@@ -103,13 +103,13 @@ func (s *Server) books(w http.ResponseWriter, r *http.Request) error {
 			for i := range list {
 				if name, ok := nameMap[list[i].SourceID]; ok && name != "" {
 					list[i].SourceName = name
-				} else if list[i].Kind == "local" {
+				} else if list[i].Kind != "online" {
 					list[i].SourceName = "本地导入"
 				}
 			}
 		} else {
 			for i := range list {
-				if list[i].Kind == "local" {
+				if list[i].Kind != "online" {
 					list[i].SourceName = "本地导入"
 				}
 			}
@@ -555,7 +555,7 @@ func (s *Server) refreshBook(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer tx.Rollback()
 	var lock string
-	if e = tx.QueryRowContext(r.Context(), "SELECT id FROM books WHERE id=? AND user_id=? FOR UPDATE", b.ID, current(r).ID).Scan(&lock); e != nil {
+	if e = tx.QueryRowContext(r.Context(), "SELECT id FROM books WHERE id=? AND user_id=?"+s.forUpdateClause(), b.ID, current(r).ID).Scan(&lock); e != nil {
 		return e
 	}
 	rows, e := tx.QueryContext(r.Context(), "SELECT id,url,title,ordinal FROM chapters WHERE book_id=? ORDER BY ordinal", b.ID)
@@ -649,7 +649,7 @@ func (s *Server) changeBookSource(w http.ResponseWriter, r *http.Request) error 
 	defer tx.Rollback()
 
 	var lock string
-	if e = tx.QueryRowContext(r.Context(), "SELECT id FROM books WHERE id=? AND user_id=? FOR UPDATE", b.ID, current(r).ID).Scan(&lock); e != nil {
+	if e = tx.QueryRowContext(r.Context(), "SELECT id FROM books WHERE id=? AND user_id=?"+s.forUpdateClause(), b.ID, current(r).ID).Scan(&lock); e != nil {
 		return e
 	}
 	identity := digest(src.ID + "\n" + req.URL)
@@ -778,7 +778,7 @@ func (s *Server) putProgress(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer tx.Rollback()
 	var bid string
-	e = tx.QueryRowContext(r.Context(), "SELECT id FROM books WHERE id=? AND user_id=? FOR UPDATE", r.PathValue("id"), current(r).ID).Scan(&bid)
+	e = tx.QueryRowContext(r.Context(), "SELECT id FROM books WHERE id=? AND user_id=?"+s.forUpdateClause(), r.PathValue("id"), current(r).ID).Scan(&bid)
 	if errors.Is(e, sql.ErrNoRows) {
 		return fail(404, "NOT_FOUND", "书籍不存在")
 	}
