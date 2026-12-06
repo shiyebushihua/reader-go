@@ -2,6 +2,13 @@
 
 All notable changes to the Reader Go project will be documented in this file.
 
+## [v0.0.30] - 2026-12-06
+
+### 📱 Mobile Reader Header Fix
+- Fixed mobile `.reader-floating-header` title overflow and vertical cramping: increased mobile header height (`min-height: 58px`), constrained title & chapter text to `max-width: 100%` with clean ellipsis, and hid the duplicate `离线已缓存` pill in the mobile header bar so left/center/right controls stay cleanly separated.
+
+---
+
 ## [v0.0.29] - 2026-12-06
 
 ### 🎨 UI & Transition Polish
