@@ -30,13 +30,13 @@ func TestParseWeReadJSON(t *testing.T) {
 	}
 }
 
-func TestParseQimaoJSON(t *testing.T) {
-	raw := []byte(`{"data":{"table_data":[{"title":"盖世神医","author":"狐颜乱语","category1_name":"都市","category2_name":"都市修真","words_num":"949.15万字","intro":"简介文本","image_link":"https://cdn.qimao.com/a.jpg","number":"12.5","unit":"万热度","status":"连载"}]}}`)
-	items, err := parseQimaoJSON(raw)
+func TestParseShuqiJSON(t *testing.T) {
+	raw := []byte(`{"status":1,"data":[{"title":"大巫传","author":"傅赤","category":"玄幻","cover":"http://img-tailor.11222.cn/a.jpg","desc":"第一行\n\n第二行","reads":41600,"status":1,"last_chapter_name":"第909章 终获幸福"}]}`)
+	items, err := parseShuqiJSON(raw)
 	if err != nil {
-		t.Fatalf("parseQimaoJSON err: %v", err)
+		t.Fatalf("parseShuqiJSON err: %v", err)
 	}
-	if len(items) != 1 || items[0].Title != "盖世神医" || items[0].Author != "狐颜乱语" || items[0].Score != "12.5万热度" {
+	if len(items) != 1 || items[0].Title != "大巫传" || items[0].Score != "4.2万人气" || items[0].Intro != "第一行 第二行" {
 		t.Fatalf("unexpected items: %+v", items)
 	}
 }

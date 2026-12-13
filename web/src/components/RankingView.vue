@@ -115,7 +115,7 @@ onMounted(async () => {
   <header class="page-header ranking-page-header">
     <div>
       <h1>排行榜</h1>
-      <p class="muted ranking-subtitle">聚合微信读书、七猫小说与豆瓣读书热门榜单，点击书籍直接搜书阅读</p>
+      <p class="muted ranking-subtitle">聚合微信读书、书旗小说与豆瓣读书热门榜单，点击书籍直接搜书阅读</p>
     </div>
     <Flame class="header-symbol" :size="38" :stroke-width="1.2" />
   </header>
@@ -261,38 +261,45 @@ onMounted(async () => {
 
 <style scoped>
 .ranking-page-header {
-  margin-bottom: 16px;
+  margin-bottom: 14px;
+}
+
+.ranking-page-header h1 {
+  font-size: 24px;
+  line-height: 1.25;
+  margin: 0;
 }
 
 .ranking-subtitle {
   margin: 4px 0 0;
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 .ranking-toolbar {
-  padding: 14px 16px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  margin-bottom: 18px;
+  gap: 10px;
+  margin-bottom: 16px;
 }
 
 .ranking-platform-row {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
 }
 
 .ranking-platform-tab {
   appearance: none;
-  border: 1px solid var(--border);
-  background: var(--bg);
+  border: 1px solid var(--line);
+  background: var(--paper);
   color: var(--ink);
-  padding: 7px 16px;
+  padding: 6px 14px;
   border-radius: 999px;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.16s ease;
@@ -313,7 +320,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
@@ -328,9 +335,9 @@ onMounted(async () => {
   border: 1px solid transparent;
   background: color-mix(in srgb, var(--ink) 5%, transparent);
   color: var(--muted);
-  padding: 5px 12px;
+  padding: 4px 10px;
   border-radius: 8px;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
   transition: all 0.15s ease;
@@ -371,10 +378,10 @@ onMounted(async () => {
 .ranking-filter-box input {
   width: 150px;
   padding: 5px 26px 5px 28px;
-  font-size: 13px;
+  font-size: 12.5px;
   border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--bg);
+  border: 1px solid var(--line);
+  background: var(--paper);
   color: var(--ink);
 }
 
@@ -394,10 +401,10 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 11px;
+  padding: 5px 10px;
   border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--bg);
+  border: 1px solid var(--line);
+  background: var(--paper);
   color: var(--muted);
   font-size: 12px;
   cursor: pointer;
@@ -429,7 +436,7 @@ onMounted(async () => {
 .ranking-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 12px;
   transition: opacity 0.15s ease;
 }
 
@@ -441,11 +448,11 @@ onMounted(async () => {
 .ranking-card {
   position: relative;
   display: flex;
-  gap: 14px;
-  padding: 14px;
+  gap: 12px;
+  padding: 12px;
   border-radius: 14px;
-  border: 1px solid var(--border);
-  background: var(--panel);
+  border: 1px solid var(--line);
+  background: var(--surface);
   cursor: pointer;
   transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
@@ -460,16 +467,16 @@ onMounted(async () => {
 
 .ranking-rank-badge {
   position: absolute;
-  top: 10px;
-  left: 10px;
+  top: 8px;
+  left: 8px;
   z-index: 2;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 6px;
-  border-radius: 7px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 6px;
   background: rgba(24, 24, 27, 0.78);
   color: #fff;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -490,8 +497,8 @@ onMounted(async () => {
 }
 
 .ranking-cover-wrap {
-  width: 78px;
-  height: 106px;
+  width: 68px;
+  height: 92px;
   flex-shrink: 0;
   border-radius: 8px;
   overflow: hidden;
@@ -509,7 +516,7 @@ onMounted(async () => {
   width: 100%;
   height: 100%;
   min-height: 0;
-  padding: 8px 6px;
+  padding: 6px 5px;
 }
 
 .ranking-card-body {
@@ -517,21 +524,21 @@ onMounted(async () => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .ranking-title-row {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
 }
 
 .ranking-book-title {
   margin: 0;
-  font-size: 15.5px;
+  font-size: 14.5px;
   font-weight: 700;
-  line-height: 1.35;
+  line-height: 1.3;
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -540,9 +547,9 @@ onMounted(async () => {
 
 .ranking-score-pill {
   flex-shrink: 0;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
-  padding: 2px 7px;
+  padding: 1px 6px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
@@ -552,29 +559,31 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  font-size: 12.5px;
+  gap: 5px;
+  font-size: 11.5px;
+  line-height: 1.35;
   color: var(--muted);
 }
 
 .ranking-author {
   font-weight: 500;
   color: var(--ink);
-  opacity: 0.8;
+  opacity: 0.78;
 }
 
 .ranking-cat-pill {
-  font-size: 11.5px;
-  padding: 1px 7px;
-  border-radius: 6px;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 5px;
   background: color-mix(in srgb, var(--ink) 6%, transparent);
   color: var(--muted);
 }
 
 .ranking-intro {
   margin: 0;
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: 11.5px;
+  line-height: 1.42;
+  max-height: 2.84em;
   color: var(--muted);
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -584,12 +593,12 @@ onMounted(async () => {
 
 .ranking-card-foot {
   margin-top: auto;
-  padding-top: 4px;
+  padding-top: 3px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .ranking-metric {
@@ -604,10 +613,10 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--accent);
-  padding: 3px 9px;
+  padding: 2px 8px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   transition: background 0.15s ease;
@@ -619,8 +628,28 @@ onMounted(async () => {
 }
 
 @media (max-width: 820px) {
+  .ranking-page-header h1 {
+    font-size: 21px;
+  }
   .ranking-grid {
     grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .ranking-card {
+    padding: 10px 11px;
+    gap: 10px;
+  }
+  .ranking-cover-wrap {
+    width: 60px;
+    height: 82px;
+  }
+  .ranking-book-title {
+    font-size: 13.5px;
+  }
+  .ranking-intro {
+    font-size: 11px;
+    line-height: 1.38;
+    max-height: 2.76em;
   }
   .ranking-tools-right {
     width: 100%;

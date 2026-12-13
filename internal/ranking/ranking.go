@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -80,17 +81,18 @@ func Platforms() []PlatformMeta {
 				{ID: "hot_search", Name: "热搜榜"},
 				{ID: "general_novel_rising", Name: "小说榜"},
 				{ID: "newbook", Name: "新书榜"},
+				{ID: "newrating_publish", Name: "神作榜"},
 				{ID: "all", Name: "总榜"},
 			},
 		},
 		{
-			ID:   "qimao",
-			Name: "七猫小说",
+			ID:   "shuqi",
+			Name: "书旗小说",
 			Boards: []BoardMeta{
-				{ID: "boy_hot", Name: "男频大热"},
-				{ID: "boy_new", Name: "男频新书"},
-				{ID: "boy_over", Name: "男频完结"},
-				{ID: "girl_hot", Name: "女频大热"},
+				{ID: "all_hot", Name: "综合热榜"},
+				{ID: "xuanhuan", Name: "玄幻热榜"},
+				{ID: "dushi", Name: "都市热榜"},
+				{ID: "xianxia", Name: "仙侠热榜"},
 			},
 		},
 		{
@@ -99,6 +101,8 @@ func Platforms() []PlatformMeta {
 			Boards: []BoardMeta{
 				{ID: "book_fiction", Name: "虚构热门"},
 				{ID: "book_nonfiction", Name: "非虚构热门"},
+				{ID: "book_bestseller", Name: "畅销榜"},
+				{ID: "book_latest", Name: "新书速递"},
 				{ID: "book_top250", Name: "豆瓣 Top250"},
 			},
 		},
@@ -136,6 +140,10 @@ func cleanSearchTitle(title string) string {
 	return t
 }
 
+func cleanIntro(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
 func (s *Service) Get(ctx context.Context, platformID, boardID string, forceRefresh bool) (Response, error) {
 	if platformID == "" {
 		platformID = "weread"
@@ -164,8 +172,8 @@ func (s *Service) Get(ctx context.Context, platformID, boardID string, forceRefr
 	switch pMeta.ID {
 	case "weread":
 		items, err = s.fetchWeRead(ctx, bMeta.ID)
-	case "qimao":
-		items, err = s.fetchQimao(ctx, bMeta.ID)
+	case "shuqi":
+		items, err = s.fetchShuqi(ctx, bMeta.ID)
 	case "douban":
 		items, err = s.fetchDouban(ctx, bMeta.ID)
 	default:
@@ -278,7 +286,7 @@ func parseWeReadJSON(body []byte) ([]Item, error) {
 			Author:      strings.TrimSpace(b.BookInfo.Author),
 			Cover:       cover,
 			Category:    strings.TrimSpace(b.BookInfo.Category),
-			Intro:       strings.TrimSpace(b.BookInfo.Intro),
+			Intro:       cleanIntro(b.BookInfo.Intro),
 			Score:       score,
 			Metric:      metric,
 		})
@@ -286,78 +294,84 @@ func parseWeReadJSON(body []byte) ([]Item, error) {
 	return items, nil
 }
 
-func (s *Service) fetchQimao(ctx context.Context, board string) ([]Item, error) {
-	qsMap := map[string]string{
-		"boy_hot":  "is_girl=0&rank_type=1&date_type=1&page=1",
-		"boy_new":  "is_girl=0&rank_type=2&date_type=1&page=1",
-		"boy_over": "is_girl=0&rank_type=3&date_type=1&page=1",
-		"girl_hot": "is_girl=1&rank_type=1&date_type=1&page=1",
+func (s *Service) fetchShuqi(ctx context.Context, board string) ([]Item, error) {
+	cateMap := map[string]string{
+		"all_hot":  "",
+		"xuanhuan": "玄幻",
+		"dushi":    "都市",
+		"xianxia":  "仙侠",
 	}
-	qs, ok := qsMap[board]
+	cate, ok := cateMap[board]
 	if !ok {
-		return nil, fmt.Errorf("unsupported qimao board: %s", board)
+		return nil, fmt.Errorf("unsupported shuqi board: %s", board)
 	}
-	url := "https://www.qimao.com/api/rank/book-list?" + qs
-	body, err := s.fetchBody(ctx, url, map[string]string{
-		"Referer": "https://www.qimao.com/paihang/",
-	})
+	q := url.Values{}
+	q.Set("do", "is_caterank")
+	q.Set("p", "1")
+	q.Set("page", "1")
+	q.Set("size", "20")
+	q.Set("words", "")
+	q.Set("shuqi_h5", "")
+	q.Set("onlyCpBooks", "1")
+	q.Set("sort", "monthHot")
+	if cate != "" {
+		q.Set("secondCate", cate)
+	}
+	target := "https://read.xiaoshuo1-sm.com/novel/i.php?" + q.Encode()
+	body, err := s.fetchBody(ctx, target, nil)
 	if err != nil {
 		return nil, err
 	}
-	return parseQimaoJSON(body)
+	return parseShuqiJSON(body)
 }
 
-func parseQimaoJSON(body []byte) ([]Item, error) {
+func parseShuqiJSON(body []byte) ([]Item, error) {
 	var payload struct {
-		Data struct {
-			TableData []struct {
-				Title         string `json:"title"`
-				Author        string `json:"author"`
-				Category1Name string `json:"category1_name"`
-				Category2Name string `json:"category2_name"`
-				WordsNum      string `json:"words_num"`
-				Intro         string `json:"intro"`
-				ImageLink     string `json:"image_link"`
-				Number        string `json:"number"`
-				Unit          string `json:"unit"`
-				Status        string `json:"status"`
-			} `json:"table_data"`
+		Status int `json:"status"`
+		Data   []struct {
+			Title           string `json:"title"`
+			Author          string `json:"author"`
+			Category        string `json:"category"`
+			Cover           string `json:"cover"`
+			Desc            string `json:"desc"`
+			Reads           int    `json:"reads"`
+			Status          int    `json:"status"`
+			LastChapterName string `json:"last_chapter_name"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, err
 	}
-	rows := payload.Data.TableData
-	items := make([]Item, 0, len(rows))
-	for i, r := range rows {
+	items := make([]Item, 0, len(payload.Data))
+	for i, r := range payload.Data {
 		title := strings.TrimSpace(r.Title)
 		if title == "" {
 			continue
 		}
-		cat := strings.TrimSpace(r.Category1Name)
-		if r.Category2Name != "" && r.Category2Name != cat {
-			cat = cat + " · " + strings.TrimSpace(r.Category2Name)
-		}
 		score := ""
-		if r.Number != "" {
-			score = strings.TrimSpace(r.Number + r.Unit)
-		}
-		metric := strings.TrimSpace(r.WordsNum)
-		if r.Status != "" {
-			if metric != "" {
-				metric = metric + " · " + strings.TrimSpace(r.Status)
+		if r.Reads > 0 {
+			if r.Reads >= 10000 {
+				score = fmt.Sprintf("%.1f万人气", float64(r.Reads)/10000.0)
 			} else {
-				metric = strings.TrimSpace(r.Status)
+				score = fmt.Sprintf("%d人气", r.Reads)
 			}
+		}
+		statusLabel := "连载中"
+		if r.Status == 1 {
+			statusLabel = "已完结"
+		}
+		metric := statusLabel
+		if ch := strings.TrimSpace(r.LastChapterName); ch != "" {
+			metric = statusLabel + " · " + ch
 		}
 		items = append(items, Item{
 			Rank:        i + 1,
 			Title:       title,
 			SearchTitle: cleanSearchTitle(title),
 			Author:      strings.TrimSpace(r.Author),
-			Cover:       strings.TrimSpace(r.ImageLink),
-			Category:    cat,
-			Intro:       strings.TrimSpace(r.Intro),
+			Cover:       strings.TrimSpace(r.Cover),
+			Category:    strings.TrimSpace(r.Category),
+			Intro:       cleanIntro(r.Desc),
 			Score:       score,
 			Metric:      metric,
 		})
@@ -430,9 +444,9 @@ func parseDoubanJSON(body []byte) ([]Item, error) {
 				metric = fmt.Sprintf("%d人评价", d.Rating.Count)
 			}
 		}
-		intro := strings.TrimSpace(d.Description)
+		intro := cleanIntro(d.Description)
 		if intro == "" {
-			intro = strings.TrimSpace(d.CardSubtitle)
+			intro = cleanIntro(d.CardSubtitle)
 		}
 		items = append(items, Item{
 			Rank:        i + 1,
