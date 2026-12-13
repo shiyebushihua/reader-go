@@ -30,24 +30,24 @@ func TestParseWeReadJSON(t *testing.T) {
 	}
 }
 
-func TestParseQidianHTML(t *testing.T) {
-	raw := []byte(`<html><script id="vite-plugin-ssr_pageContext" type="application/json">{"pageContext":{"pageProps":{"pageData":{"records":[{"rankNum":1,"bid":"1049898328","bName":"请勿高考时渡劫","bAuth":"最白的乌鸦","cat":"都市","subCat":"都市异能","cnt":"74.46万字","rankCnt":"5.05万月票","desc":"简介文本"}]}}}}</script></html>`)
-	items, err := parseQidianHTML(raw)
+func TestParseQimaoJSON(t *testing.T) {
+	raw := []byte(`{"data":{"table_data":[{"title":"盖世神医","author":"狐颜乱语","category1_name":"都市","category2_name":"都市修真","words_num":"949.15万字","intro":"简介文本","image_link":"https://cdn.qimao.com/a.jpg","number":"12.5","unit":"万热度","status":"连载"}]}}`)
+	items, err := parseQimaoJSON(raw)
 	if err != nil {
-		t.Fatalf("parseQidianHTML err: %v", err)
+		t.Fatalf("parseQimaoJSON err: %v", err)
 	}
-	if len(items) != 1 || items[0].Title != "请勿高考时渡劫" || items[0].Author != "最白的乌鸦" {
+	if len(items) != 1 || items[0].Title != "盖世神医" || items[0].Author != "狐颜乱语" || items[0].Score != "12.5万热度" {
 		t.Fatalf("unexpected items: %+v", items)
 	}
 }
 
 func TestParseDoubanJSON(t *testing.T) {
-	raw := []byte(`{"subject_collection_items":[{"title":"索拉里斯星","card_subtitle":"[波] 斯坦尼斯瓦夫·莱姆 / 2021","cover":{"url":"https://img3.doubanio.com/a.jpg"},"rating":{"value":8.5,"count":34716}}]}`)
+	raw := []byte(`{"subject_collection_items":[{"title":"索拉里斯星","author":["[波] 斯坦尼斯瓦夫·莱姆"],"tags":["科幻","科幻小说"],"card_subtitle":"[波] 斯坦尼斯瓦夫·莱姆 / 2021","cover":{"url":"https://img3.doubanio.com/a.jpg"},"rating":{"value":8.5,"count":34716}}]}`)
 	items, err := parseDoubanJSON(raw)
 	if err != nil {
 		t.Fatalf("parseDoubanJSON err: %v", err)
 	}
-	if len(items) != 1 || items[0].Author != "[波] 斯坦尼斯瓦夫·莱姆" || items[0].Score != "8.5 分" {
+	if len(items) != 1 || items[0].Author != "[波] 斯坦尼斯瓦夫·莱姆" || items[0].Category != "科幻" || items[0].Score != "8.5 分" {
 		t.Fatalf("unexpected items: %+v", items)
 	}
 }

@@ -8,8 +8,8 @@ import BookCover from './BookCover.vue'
 defineOptions({ name: 'RankingView' })
 
 const platforms = ref<RankingPlatformMeta[]>([])
-const activePlatform = ref('qidian')
-const activeBoard = ref('yuepiao')
+const activePlatform = ref('weread')
+const activeBoard = ref('rising')
 const loading = ref(true)
 const refreshing = ref(false)
 const error = ref('')
@@ -115,7 +115,7 @@ onMounted(async () => {
   <header class="page-header ranking-page-header">
     <div>
       <h1>排行榜</h1>
-      <p class="muted ranking-subtitle">聚合起点、微信读书与豆瓣热门榜单，点击书籍直接搜书阅读</p>
+      <p class="muted ranking-subtitle">聚合微信读书、七猫小说与豆瓣读书热门榜单，点击书籍直接搜书阅读</p>
     </div>
     <Flame class="header-symbol" :size="38" :stroke-width="1.2" />
   </header>

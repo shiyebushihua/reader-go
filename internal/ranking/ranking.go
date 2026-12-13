@@ -73,23 +73,24 @@ func NewService() *Service {
 func Platforms() []PlatformMeta {
 	return []PlatformMeta{
 		{
-			ID:   "qidian",
-			Name: "起点中文网",
-			Boards: []BoardMeta{
-				{ID: "yuepiao", Name: "月票榜"},
-				{ID: "hotsales", Name: "畅销榜"},
-				{ID: "readindex", Name: "阅读指数"},
-				{ID: "newfans", Name: "新书榜"},
-			},
-		},
-		{
 			ID:   "weread",
 			Name: "微信读书",
 			Boards: []BoardMeta{
 				{ID: "rising", Name: "飙升榜"},
+				{ID: "hot_search", Name: "热搜榜"},
 				{ID: "general_novel_rising", Name: "小说榜"},
 				{ID: "newbook", Name: "新书榜"},
 				{ID: "all", Name: "总榜"},
+			},
+		},
+		{
+			ID:   "qimao",
+			Name: "七猫小说",
+			Boards: []BoardMeta{
+				{ID: "boy_hot", Name: "男频大热"},
+				{ID: "boy_new", Name: "男频新书"},
+				{ID: "boy_over", Name: "男频完结"},
+				{ID: "girl_hot", Name: "女频大热"},
 			},
 		},
 		{
@@ -121,10 +122,7 @@ func findBoard(platformID, boardID string) (PlatformMeta, BoardMeta, bool) {
 	return PlatformMeta{}, BoardMeta{}, false
 }
 
-var (
-	qidianSSRPattern = regexp.MustCompile(`(?s)<script[^>]*id=["']vite-plugin-ssr_pageContext["'][^>]*>(.*?)</script>`)
-	editionSuffixRe  = regexp.MustCompile(`[（(][^）)]*(?:微信读书|特别版|典藏版|精装|全[一二三四五六七八九十\d]+[册卷部]|纪念版|修订版|新版|完整版)[^）)]*[）)]$`)
-)
+var editionSuffixRe = regexp.MustCompile(`[（(][^）)]*(?:微信读书|特别版|典藏版|精装|全[一二三四五六七八九十\d]+[册卷部]|纪念版|修订版|新版|完整版)[^）)]*[）)]$`)
 
 func cleanSearchTitle(title string) string {
 	t := strings.TrimSpace(title)
@@ -140,7 +138,7 @@ func cleanSearchTitle(title string) string {
 
 func (s *Service) Get(ctx context.Context, platformID, boardID string, forceRefresh bool) (Response, error) {
 	if platformID == "" {
-		platformID = "qidian"
+		platformID = "weread"
 	}
 	pMeta, bMeta, ok := findBoard(platformID, boardID)
 	if !ok {
@@ -164,10 +162,10 @@ func (s *Service) Get(ctx context.Context, platformID, boardID string, forceRefr
 		err   error
 	)
 	switch pMeta.ID {
-	case "qidian":
-		items, err = s.fetchQidian(ctx, bMeta.ID)
 	case "weread":
 		items, err = s.fetchWeRead(ctx, bMeta.ID)
+	case "qimao":
+		items, err = s.fetchQimao(ctx, bMeta.ID)
 	case "douban":
 		items, err = s.fetchDouban(ctx, bMeta.ID)
 	default:
@@ -175,7 +173,6 @@ func (s *Service) Get(ctx context.Context, platformID, boardID string, forceRefr
 	}
 
 	if err != nil {
-		// Stale-while-error fallback: serve stale cache if available
 		s.mu.RLock()
 		entry, hit := s.cache[cacheKey]
 		s.mu.RUnlock()
@@ -220,82 +217,6 @@ func (s *Service) fetchBody(ctx context.Context, targetURL string, headers map[s
 		return nil, fmt.Errorf("upstream status %d", resp.StatusCode)
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-}
-
-func (s *Service) fetchQidian(ctx context.Context, board string) ([]Item, error) {
-	body, err := s.fetchBody(ctx, "https://m.qidian.com/rank/"+board, map[string]string{
-		"Referer": "https://m.qidian.com/",
-	})
-	if err != nil {
-		return nil, err
-	}
-	return parseQidianHTML(body)
-}
-
-func parseQidianHTML(body []byte) ([]Item, error) {
-	m := qidianSSRPattern.FindSubmatch(body)
-	if len(m) < 2 {
-		return nil, errors.New("qidian rank data not found")
-	}
-	var payload struct {
-		PageContext struct {
-			PageProps struct {
-				PageData struct {
-					Records []struct {
-						RankNum int    `json:"rankNum"`
-						BID     string `json:"bid"`
-						BName   string `json:"bName"`
-						BAuth   string `json:"bAuth"`
-						Cat     string `json:"cat"`
-						SubCat  string `json:"subCat"`
-						Cnt     string `json:"cnt"`
-						RankCnt string `json:"rankCnt"`
-						Desc    string `json:"desc"`
-					} `json:"records"`
-				} `json:"pageData"`
-			} `json:"pageProps"`
-		} `json:"pageContext"`
-	}
-	if err := json.Unmarshal(m[1], &payload); err != nil {
-		return nil, err
-	}
-	recs := payload.PageContext.PageProps.PageData.Records
-	items := make([]Item, 0, len(recs))
-	for i, r := range recs {
-		title := strings.TrimSpace(r.BName)
-		if title == "" {
-			continue
-		}
-		rank := r.RankNum
-		if rank <= 0 {
-			rank = i + 1
-		}
-		cat := strings.TrimSpace(r.Cat)
-		if r.SubCat != "" && r.SubCat != cat {
-			cat = cat + " · " + strings.TrimSpace(r.SubCat)
-		}
-		metric := strings.TrimSpace(r.RankCnt)
-		if metric == "" {
-			metric = strings.TrimSpace(r.Cnt)
-		} else if r.Cnt != "" {
-			metric = metric + " · " + strings.TrimSpace(r.Cnt)
-		}
-		cover := ""
-		if r.BID != "" {
-			cover = fmt.Sprintf("https://bookcover.yuewen.com/qdbimg/349573/%s/180", r.BID)
-		}
-		items = append(items, Item{
-			Rank:        rank,
-			Title:       title,
-			SearchTitle: cleanSearchTitle(title),
-			Author:      strings.TrimSpace(r.BAuth),
-			Cover:       cover,
-			Category:    cat,
-			Intro:       strings.TrimSpace(r.Desc),
-			Metric:      metric,
-		})
-	}
-	return items, nil
 }
 
 func (s *Service) fetchWeRead(ctx context.Context, board string) ([]Item, error) {
@@ -365,6 +286,85 @@ func parseWeReadJSON(body []byte) ([]Item, error) {
 	return items, nil
 }
 
+func (s *Service) fetchQimao(ctx context.Context, board string) ([]Item, error) {
+	qsMap := map[string]string{
+		"boy_hot":  "is_girl=0&rank_type=1&date_type=1&page=1",
+		"boy_new":  "is_girl=0&rank_type=2&date_type=1&page=1",
+		"boy_over": "is_girl=0&rank_type=3&date_type=1&page=1",
+		"girl_hot": "is_girl=1&rank_type=1&date_type=1&page=1",
+	}
+	qs, ok := qsMap[board]
+	if !ok {
+		return nil, fmt.Errorf("unsupported qimao board: %s", board)
+	}
+	url := "https://www.qimao.com/api/rank/book-list?" + qs
+	body, err := s.fetchBody(ctx, url, map[string]string{
+		"Referer": "https://www.qimao.com/paihang/",
+	})
+	if err != nil {
+		return nil, err
+	}
+	return parseQimaoJSON(body)
+}
+
+func parseQimaoJSON(body []byte) ([]Item, error) {
+	var payload struct {
+		Data struct {
+			TableData []struct {
+				Title         string `json:"title"`
+				Author        string `json:"author"`
+				Category1Name string `json:"category1_name"`
+				Category2Name string `json:"category2_name"`
+				WordsNum      string `json:"words_num"`
+				Intro         string `json:"intro"`
+				ImageLink     string `json:"image_link"`
+				Number        string `json:"number"`
+				Unit          string `json:"unit"`
+				Status        string `json:"status"`
+			} `json:"table_data"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, err
+	}
+	rows := payload.Data.TableData
+	items := make([]Item, 0, len(rows))
+	for i, r := range rows {
+		title := strings.TrimSpace(r.Title)
+		if title == "" {
+			continue
+		}
+		cat := strings.TrimSpace(r.Category1Name)
+		if r.Category2Name != "" && r.Category2Name != cat {
+			cat = cat + " · " + strings.TrimSpace(r.Category2Name)
+		}
+		score := ""
+		if r.Number != "" {
+			score = strings.TrimSpace(r.Number + r.Unit)
+		}
+		metric := strings.TrimSpace(r.WordsNum)
+		if r.Status != "" {
+			if metric != "" {
+				metric = metric + " · " + strings.TrimSpace(r.Status)
+			} else {
+				metric = strings.TrimSpace(r.Status)
+			}
+		}
+		items = append(items, Item{
+			Rank:        i + 1,
+			Title:       title,
+			SearchTitle: cleanSearchTitle(title),
+			Author:      strings.TrimSpace(r.Author),
+			Cover:       strings.TrimSpace(r.ImageLink),
+			Category:    cat,
+			Intro:       strings.TrimSpace(r.Intro),
+			Score:       score,
+			Metric:      metric,
+		})
+	}
+	return items, nil
+}
+
 func (s *Service) fetchDouban(ctx context.Context, board string) ([]Item, error) {
 	count := 30
 	if board == "book_top250" {
@@ -395,9 +395,7 @@ func parseDoubanJSON(body []byte) ([]Item, error) {
 				Value float64 `json:"value"`
 				Count int     `json:"count"`
 			} `json:"rating"`
-			Tags []struct {
-				Name string `json:"name"`
-			} `json:"tags"`
+			Tags []string `json:"tags"`
 		} `json:"subject_collection_items"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
@@ -418,7 +416,7 @@ func parseDoubanJSON(body []byte) ([]Item, error) {
 		}
 		cat := ""
 		if len(d.Tags) > 0 {
-			cat = strings.TrimSpace(d.Tags[0].Name)
+			cat = strings.TrimSpace(d.Tags[0])
 		}
 		score := ""
 		if d.Rating.Value > 0 {
