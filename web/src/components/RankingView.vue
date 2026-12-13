@@ -211,16 +211,15 @@ onMounted(async () => {
       @click="searchBook(item)"
       @keydown.enter.prevent="searchBook(item)"
     >
-      <span
-        :class="[
-          'ranking-rank-badge',
-          item.rank === 1 ? 'top-1' : item.rank === 2 ? 'top-2' : item.rank === 3 ? 'top-3' : ''
-        ]"
-      >
-        {{ item.rank }}
-      </span>
-
       <div class="ranking-cover-wrap">
+        <span
+          :class="[
+            'ranking-rank-badge',
+            item.rank === 1 ? 'top-1' : item.rank === 2 ? 'top-2' : item.rank === 3 ? 'top-3' : ''
+          ]"
+        >
+          {{ item.rank }}
+        </span>
         <img
           v-if="item.cover && !brokenCovers[`${item.rank}:${item.title}`]"
           :src="item.cover"
@@ -277,11 +276,15 @@ onMounted(async () => {
 }
 
 .ranking-toolbar {
-  padding: 12px 14px;
+  padding: 14px 16px;
+  border-radius: 18px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .ranking-platform-row {
@@ -302,6 +305,8 @@ onMounted(async () => {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
+  text-align: center;
   transition: all 0.16s ease;
 }
 
@@ -322,20 +327,28 @@ onMounted(async () => {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 
 .ranking-board-pills {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+}
+
+.ranking-board-pills::-webkit-scrollbar {
+  display: none;
 }
 
 .ranking-board-pill {
   appearance: none;
+  flex-shrink: 0;
+  white-space: nowrap;
   border: 1px solid transparent;
   background: color-mix(in srgb, var(--ink) 5%, transparent);
   color: var(--muted);
-  padding: 4px 10px;
+  padding: 5px 11px;
   border-radius: 8px;
   font-size: 12.5px;
   font-weight: 500;
@@ -437,6 +450,9 @@ onMounted(async () => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   transition: opacity 0.15s ease;
 }
 
@@ -448,11 +464,18 @@ onMounted(async () => {
 .ranking-card {
   position: relative;
   display: flex;
+  align-items: stretch;
   gap: 12px;
   padding: 12px;
-  border-radius: 14px;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: 16px;
   border: 1px solid var(--line);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   cursor: pointer;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -467,15 +490,25 @@ onMounted(async () => {
   outline: none;
 }
 
+.ranking-cover-wrap {
+  position: relative;
+  width: 70px;
+  height: 96px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
 .ranking-rank-badge {
   position: absolute;
-  top: 8px;
-  left: 8px;
+  top: 4px;
+  left: 4px;
   z-index: 2;
-  min-width: 22px;
-  height: 22px;
+  min-width: 20px;
+  height: 20px;
   padding: 0 5px;
-  border-radius: 6px;
+  border-radius: 5px;
   background: rgba(24, 24, 27, 0.78);
   color: #fff;
   font-size: 11px;
@@ -498,15 +531,6 @@ onMounted(async () => {
   background: linear-gradient(135deg, #b45309, #d97706);
 }
 
-.ranking-cover-wrap {
-  width: 68px;
-  height: 92px;
-  flex-shrink: 0;
-  border-radius: 8px;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
-}
-
 .ranking-cover-img {
   width: 100%;
   height: 100%;
@@ -518,7 +542,34 @@ onMounted(async () => {
   width: 100%;
   height: 100%;
   min-height: 0;
-  padding: 6px 5px;
+  padding: 24px 6px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.ranking-cover-wrap :deep(.cover-kind-tag) {
+  display: none;
+}
+
+.ranking-cover-wrap :deep(.cover-title) {
+  font-size: 11px;
+  line-height: 1.3;
+  font-weight: 700;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ranking-cover-wrap :deep(.cover-accent-line) {
+  width: 18px;
+  height: 2px;
+  margin-top: auto;
 }
 
 .ranking-card-body {
@@ -538,22 +589,28 @@ onMounted(async () => {
 
 .ranking-book-title {
   margin: 0;
+  flex: 1;
+  min-width: 0;
   font-size: 14.5px;
   font-weight: 700;
-  line-height: 1.3;
+  line-height: 1.35;
   color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ranking-score-pill {
   flex-shrink: 0;
+  white-space: nowrap;
   font-size: 11px;
   font-weight: 600;
-  padding: 1px 6px;
+  padding: 2px 7px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent);
 }
 
@@ -562,6 +619,7 @@ onMounted(async () => {
   align-items: center;
   flex-wrap: wrap;
   gap: 5px;
+  min-width: 0;
   font-size: 11.5px;
   line-height: 1.35;
   color: var(--muted);
@@ -571,9 +629,14 @@ onMounted(async () => {
   font-weight: 500;
   color: var(--ink);
   opacity: 0.78;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ranking-cat-pill {
+  flex-shrink: 0;
   font-size: 10.5px;
   padding: 1px 6px;
   border-radius: 5px;
@@ -584,28 +647,33 @@ onMounted(async () => {
 .ranking-intro {
   margin: 0;
   font-size: 12px;
-  line-height: 1.42;
-  max-height: 2.84em;
+  line-height: 1.45;
+  max-height: 2.9em;
   color: var(--muted);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }
 
 .ranking-card-foot {
   margin-top: auto;
-  padding-top: 3px;
+  padding-top: 4px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   font-size: 11.5px;
 }
 
 .ranking-metric {
+  flex: 1;
+  min-width: 0;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -614,13 +682,14 @@ onMounted(async () => {
 
 .ranking-search-cta {
   flex-shrink: 0;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   font-size: 11.5px;
   font-weight: 600;
   color: var(--accent);
-  padding: 2px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   transition: background 0.15s ease;
@@ -632,28 +701,63 @@ onMounted(async () => {
 }
 
 @media (max-width: 820px) {
+  .ranking-page-header {
+    margin-bottom: 12px;
+  }
   .ranking-page-header h1 {
     font-size: 21px;
   }
+  .ranking-toolbar {
+    padding: 12px;
+    border-radius: 16px;
+  }
+  .ranking-platform-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .ranking-platform-tab {
+    padding: 7px 6px;
+    font-size: 12.5px;
+  }
+  .ranking-board-pills {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    gap: 5px;
+    padding-bottom: 2px;
+  }
+  .ranking-board-pill {
+    padding: 5px 9px;
+    font-size: 12px;
+  }
   .ranking-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
   .ranking-card {
-    padding: 10px 11px;
+    padding: 11px;
     gap: 10px;
+    border-radius: 14px;
   }
   .ranking-cover-wrap {
-    width: 60px;
-    height: 82px;
+    width: 64px;
+    height: 88px;
   }
   .ranking-book-title {
-    font-size: 13.5px;
+    font-size: 14px;
+    line-height: 1.32;
+  }
+  .ranking-score-pill {
+    font-size: 10.5px;
+    padding: 1px 6px;
   }
   .ranking-intro {
     font-size: 11.5px;
-    line-height: 1.38;
-    max-height: 2.76em;
+    line-height: 1.4;
+    max-height: 2.8em;
   }
   .ranking-tools-right {
     width: 100%;
@@ -661,6 +765,7 @@ onMounted(async () => {
   }
   .ranking-filter-box {
     flex: 1;
+    min-width: 0;
   }
   .ranking-filter-box input {
     width: 100%;

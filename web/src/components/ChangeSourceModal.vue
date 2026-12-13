@@ -380,7 +380,7 @@ onUnmounted(() => {
 
 .cs-status-bar {
   padding: 8px 20px 10px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -407,8 +407,8 @@ onUnmounted(() => {
   gap: 4px;
   padding: 3px 10px;
   border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--bg);
+  border: 1px solid var(--line);
+  background: var(--paper);
   color: var(--muted);
   font-size: 12px;
   cursor: pointer;
@@ -461,8 +461,8 @@ onUnmounted(() => {
   gap: 12px;
   padding: 12px 14px;
   border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--bg);
+  border: 1px solid var(--line);
+  background: var(--paper);
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease;
 }
@@ -473,7 +473,7 @@ onUnmounted(() => {
 
 .cs-item.active {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 6%, var(--bg));
+  background: color-mix(in srgb, var(--accent) 6%, var(--paper));
 }
 
 .cs-item-main {

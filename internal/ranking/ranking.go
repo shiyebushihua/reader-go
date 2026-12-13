@@ -438,8 +438,16 @@ func parseDoubanJSON(body []byte) ([]Item, error) {
 			}
 		}
 		cat := ""
-		if len(d.Tags) > 0 {
-			cat = strings.TrimSpace(d.Tags[0])
+		for _, tag := range d.Tags {
+			t := strings.TrimSpace(tag)
+			if t == "" {
+				continue
+			}
+			if author != "" && (t == author || strings.Contains(author, t)) {
+				continue
+			}
+			cat = t
+			break
 		}
 		score := ""
 		if d.Rating.Value > 0 {

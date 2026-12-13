@@ -1416,8 +1416,8 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--bg);
+  border: 1px solid var(--line);
+  background: var(--paper);
   overflow: hidden;
   transition: border-color 0.15s ease;
 }

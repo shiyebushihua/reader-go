@@ -7086,7 +7086,7 @@ tr:last-child td {
     overflow-x: auto !important;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    gap: 6px;
+    gap: 2px;
     padding-bottom: 2px;
   }
   .sidebar nav::-webkit-scrollbar {
@@ -7095,8 +7095,10 @@ tr:last-child td {
   .sidebar nav > a {
     flex: 0 0 auto !important;
     white-space: nowrap !important;
-    min-height: 40px;
-    padding: 6px 12px;
+    min-height: 38px;
+    padding: 6px 9px;
+    font-size: 13px;
+    gap: 4px;
   }
   .auth-form {
     padding: 24px 20px;
