@@ -51,11 +51,13 @@ import {
   getBook,
   saveChapters,
   getChapters,
-  saveChapterContent,
   getChapterContent,
   getCachedChapterIds
 } from '../offline'
 import { showConfirm } from '../confirm'
+import { discard, pending, stage, upload, uploading } from '../progressQueue'
+import { capture, anchorTarget, type Anchor } from '../composables/reader/anchor'
+import { useChapterWindow } from '../composables/reader/useChapterWindow'
 
 interface ExtendedReaderPrefs {
   theme: string
@@ -74,7 +76,7 @@ interface ExtendedReaderPrefs {
   chineseMode?: 'original' | 'simplified' | 'traditional'
 }
 
-const props = defineProps<{ bookId: string; initialChapter?: string }>()
+const props = defineProps<{ userId: string; bookId: string; initialChapter?: string }>()
 const path = `/books/${id(props.bookId)}`
 
 // Core data states
@@ -338,7 +340,8 @@ function speakCurrentParagraph() {
     if (index.value < chapters.value.length - 1) {
       notice.value = '本章朗读完毕，正在载入下一章…'
       setTimeout(() => { notice.value = '' }, 2500)
-      openChapter(chapters.value[index.value + 1].id, 0, false).then(() => {
+      openChapter(chapters.value[index.value + 1].id).then(ok => {
+        if (!ok || !active) return stopTts()
         ttsIndex.value = 0
         speakCurrentParagraph()
       })
@@ -512,7 +515,13 @@ function toggleNightMode() {
   saveLocalPrefs()
 }
 
+function cacheWarning() { notice.value = '本机缓存写入失败，请检查浏览器存储空间。' }
+const {request, prefetchNextChapter, invalidate} = useChapterWindow(props.bookId, chapters, cacheWarning)
+let navigation = 0
 async function load() {
+  const start = navigation
+  await uploading(props.userId, props.bookId)?.catch(() => {})
+  const local = pending(props.userId, props.bookId)
   error.value = ''
   loadLocalPrefs()
 
@@ -523,10 +532,11 @@ async function load() {
     getChapters(props.bookId)
   ])
   if (cachedBook && cachedChapters && cachedChapters.length > 0) {
+    if (local) cachedBook.progress = local
     book.value = cachedBook
     chapters.value = cachedChapters
     version.value = cachedBook.progress?.version || 0
-    const localTarget = props.initialChapter || cachedBook.progress?.chapterId || cachedChapters[0]?.id
+    const localTarget = local?.chapterId || props.initialChapter || cachedBook.progress?.chapterId || cachedChapters[0]?.id
     if (localTarget) {
       const localContent = await getChapterContent(props.bookId, localTarget)
       if (localContent && localContent.content) {
@@ -539,6 +549,7 @@ async function load() {
         isFromCache.value = true
         hydrated = true
         chapterLoading.value=false;loading.value=false;await restore(cachedBook.progress?.chapterId === localTarget ? cachedBook.progress.position : 0)
+        if (local) savedLabel.value = '已保存到本机，等待同步'
         prefetchNextChapter(localTarget).catch(() => {})
       }
     }
@@ -567,17 +578,24 @@ async function load() {
       api<Book>(path),
       api<Chapter[]>(`${path}/chapters`)
     ])
+    if (!active || start !== navigation || dirty.value || saving.value) return
     book.value = b
     chapters.value = c || []
-    const p = b.progress
+    const p = local ?? b.progress
     version.value = p?.version || 0
-    saveBook(b).catch(() => {})
-    saveChapters(b.id, chapters.value).catch(() => {})
-    const chapter = props.initialChapter || p?.chapterId || chapters.value[0]?.id
+    if (local) b.progress = local
+    void saveBook(b).catch(cacheWarning)
+    void saveChapters(b.id, chapters.value).catch(cacheWarning)
+    const chapter = local?.chapterId || props.initialChapter || p?.chapterId || chapters.value[0]?.id
     if (chapter) {
+      const ratio = p?.chapterId === chapter ? p.position : 0
       if (!hydrated || content.value?.id !== chapter) {
-        await openChapter(chapter, p?.chapterId === chapter ? p.position : 0, false)
+        await openChapter(chapter, ratio, false)
+      } else if (Math.abs(position.value - ratio) > 0.0001) {
+        await restore(ratio)
       }
+      if (local && content.value?.id === chapter) resumeSync()
+      else if (!local && chapter !== p?.chapterId && content.value?.id === chapter) scheduleSave()
     } else {
       loading.value = false
     }
@@ -630,7 +648,16 @@ let slideAnimating = false
 let slideLockTimer: ReturnType<typeof setTimeout> | undefined
 let slideSnapTimer: ReturnType<typeof setTimeout> | undefined
 
-async function restore(ratio: number) {
+let layoutRevision = 0
+let anchor: Anchor | undefined
+let anchorTimer: ReturnType<typeof setTimeout>
+function rememberAnchor() {
+  if (scroller.value && !chapterLoading.value) anchor = capture(scroller.value)
+}
+async function restore(ratio: number, target?: Anchor) {
+  const revision = ++layoutRevision
+  clearTimeout(anchorTimer)
+  if (!target) anchor = undefined
   restoring = true
   clearTimeout(slideLockTimer)
   clearTimeout(slideSnapTimer)
@@ -638,6 +665,7 @@ async function restore(ratio: number) {
   position.value = Math.max(0, Math.min(1, ratio))
   await nextTick()
   await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  if (!active || revision !== layoutRevision) return
   if (scroller.value) {
     if (prefs.pageMode === 'slide') {
       scroller.value.scrollTop = 0
@@ -645,13 +673,17 @@ async function restore(ratio: number) {
       await nextTick()
       updateSlidePageMetrics(false)
       const targetPage = Math.round(position.value * (totalSlidePages.value - 1))
-      scrollToSlidePage(targetPage, false)
+      scrollToSlidePage((target && anchorTarget(scroller.value, target, true)) ?? targetPage, false)
     } else {
       scroller.value.scrollLeft = 0
-      scroller.value.scrollTop = position.value * Math.max(0, scroller.value.scrollHeight - scroller.value.clientHeight)
+      scroller.value.scrollTop = (target && anchorTarget(scroller.value, target, false)) ?? position.value * Math.max(0, scroller.value.scrollHeight - scroller.value.clientHeight)
     }
   }
-  setTimeout(() => (restoring = false), 120)
+  requestAnimationFrame(() => {
+    if (revision !== layoutRevision || !active) return
+    restoring = false
+    rememberAnchor()
+  })
 }
 
 function scrollToSlidePage(page: number, smooth = true) {
@@ -676,80 +708,62 @@ function scrollToSlidePage(page: number, smooth = true) {
     slideAnimating = false
     scroller.value.scrollLeft = scrollTarget
   }
+  if (restoring) return
   if (totalSlidePages.value > 1) {
     position.value = p / (totalSlidePages.value - 1)
   } else {
     position.value = 1
   }
-  dirty.value = true
-  savedLabel.value = '待保存'
-  clearTimeout(timer)
-  if (!conflict.value) timer = setTimeout(() => saveProgress(), 1400)
+  scheduleSave()
 }
 
-async function prefetchNextChapter(currentChapterId: string) {
-  const currIdx = chapters.value.findIndex(c => c.id === currentChapterId)
-  if (currIdx < 0) return
-  for (let offset = 1; offset <= 2; offset++) {
-    if (currIdx + offset >= chapters.value.length) break
-    const nextChap = chapters.value[currIdx + offset]
-    if (nextChap && nextChap.id) {
-      try {
-        const cached = await getChapterContent(props.bookId, nextChap.id)
-        if (!cached) {
-          const res = await api<ChapterContent>(`${path}/chapters/${id(nextChap.id)}`)
-          if (res && res.content !== undefined) {
-            await saveChapterContent(props.bookId, nextChap.id, res.title || nextChap.title, res.content)
-          }
-        }
-      } catch {}
-    }
+function scheduleSave() {
+  // A late font or viewport event must not rewind an active scroll.
+  anchor = undefined
+  clearTimeout(anchorTimer)
+  anchorTimer = setTimeout(rememberAnchor, slideAnimating ? 450 : 100)
+  navigation++
+  dirty.value = true
+  clearTimeout(timer)
+  if (!conflict.value && active) {
+    savedLabel.value = '待保存'
+    timer = setTimeout(saveProgress, 1400)
   }
 }
 
+let chapterRequest = 0
 async function openChapter(chapterId: string, ratio = 0, save = true) {
-  if (chapterLoading.value || restoring) return
-  if (save && dirty.value && !(await saveProgress())) return
+  const ticket = ++chapterRequest
+  navigation++
+  invalidate()
+  if (save && dirty.value && !(await saveProgress())) return false
+  if (ticket !== chapterRequest || !active) return false
   clearTimeout(timer)
   lastTargetChapterId.value = chapterId
   error.value = ''
-
-  // Cache-first instant render (0ms flip when prefetched or offline-cached)
-  const localCached = await getChapterContent(props.bookId, chapterId)
-  if (localCached && localCached.content) {
-    content.value = {
-      id: localCached.chapterId,
-      title: localCached.title,
-      content: localCached.content,
-      format: 'text'
-    }
-    isFromCache.value = true
-    panel.value = ''
-    chapterLoading.value=false;loading.value=false;await restore(ratio)
-    dirty.value = true
-    savedLabel.value = '待保存'
-    if (active) timer = setTimeout(() => saveProgress(), 1500)
-    prefetchNextChapter(chapterId).catch(() => {})
-    return
-  }
-
   chapterLoading.value = true
   try {
-    const next = await api<ChapterContent>(`${path}/chapters/${id(chapterId)}`)
+    const cached = await getChapterContent(props.bookId, chapterId)
+    if (ticket !== chapterRequest || !active) return false
+    const next: ChapterContent = cached?.content
+      ? { id: chapterId, title: cached.title, content: cached.content, format: 'text' }
+      : await request(chapterId)
+    if (ticket !== chapterRequest || !active) return false
     content.value = next
-    isFromCache.value = false
+    isFromCache.value = !!cached?.content
     panel.value = ''
-    chapterLoading.value=false;loading.value=false;await restore(ratio)
-    dirty.value = true
-    savedLabel.value = '待保存'
-    if (active) timer = setTimeout(() => saveProgress(), 1500)
-    const chapTitle = next.title || chapters.value.find(c => c.id === chapterId)?.title || ''
-    saveChapterContent(props.bookId, chapterId, chapTitle, next.content).catch(() => {})
-    prefetchNextChapter(chapterId).catch(() => {})
-  } catch (e) {
-    error.value = `加载章节失败：${message(e)}`
-  } finally {
     chapterLoading.value = false
+    loading.value = false
+    await restore(ratio)
+    if (ticket !== chapterRequest || !active) return false
+    if (save) scheduleSave()
+    void prefetchNextChapter(chapterId).catch(() => {})
+    return true
+  } catch (e) {
+    if (ticket === chapterRequest) error.value = `加载章节失败：${message(e)}`
+    return false
+  } finally {
+    if (ticket === chapterRequest) chapterLoading.value = loading.value = false
   }
 }
 
@@ -792,10 +806,7 @@ function onScroll() {
       showControls.value = false
     }
   }
-  dirty.value = true
-  savedLabel.value = '待保存'
-  clearTimeout(timer)
-  if (!conflict.value) timer = setTimeout(() => saveProgress(), 1400)
+  scheduleSave()
 }
 
 function onSliderScrub(e: Event) {
@@ -811,8 +822,7 @@ function onSliderScrub(e: Event) {
       scroller.value.scrollTop = ratio * max
       position.value = ratio
     }
-    dirty.value = true
-    savedLabel.value = '待保存'
+    scheduleSave()
   }
 }
 
@@ -928,7 +938,9 @@ function closeChangeSourceModal() {
   changeSourceOpen.value = false
 }
 
-function openChangeSourceModal() {
+async function openChangeSourceModal() {
+  if (dirty.value && !(await saveProgress())) return
+  if (pending(props.userId, props.bookId)) { error.value = '请先联网同步阅读进度再换源。'; return }
   changeSourceOpen.value = true
 }
 
@@ -942,26 +954,27 @@ async function onSourceChanged(payload: { sourceName: string; currentChapterId?:
   ])
   book.value = b
   chapters.value = c || []
-  if (payload.currentChapterId) {
-    await openChapter(payload.currentChapterId, 0, false)
-  } else if (chapters.value[0]) {
-    await openChapter(chapters.value[0].id, 0, false)
-  }
+  version.value = b.progress?.version ?? 0
+  void saveBook(b).catch(cacheWarning)
+  void saveChapters(b.id, chapters.value).catch(cacheWarning)
+  const target = b.progress?.chapterId || payload.currentChapterId || c[0]?.id
+  if (target) await openChapter(target, b.progress?.position ?? 0, false)
 }
 
 async function saveProgress(): Promise<boolean> {
   if (savePromise) {
-    await savePromise
+    if (!(await savePromise)) return false
     return dirty.value && !conflict.value ? saveProgress() : !conflict.value
   }
   if (!content.value || !dirty.value) return true
   if (conflict.value) return false
   clearTimeout(timer)
   const snapshot = { chapterId: content.value.id, position: position.value, version:version.value }
+  const stored = stage(props.userId, props.bookId, snapshot)
   saving.value = true
   savePromise = (async () => {
     try {
-      const saved = await api<Progress>(`${path}/progress`, 'PUT', snapshot)
+      const saved = await upload(props.userId, props.bookId, snapshot)
       version.value = saved.version
       dirty.value = content.value?.id !== snapshot.chapterId || Math.abs(position.value - snapshot.position) > 0.0001
       savedLabel.value = dirty.value ? '待同步' : '已同步到云端'
@@ -971,7 +984,7 @@ async function saveProgress(): Promise<boolean> {
           position: snapshot.position,
           version: saved.version
         }
-        saveBook(book.value).catch(() => {})
+        void saveBook(book.value).catch(cacheWarning)
       }
       return true
     } catch (e) {
@@ -981,20 +994,16 @@ async function saveProgress(): Promise<boolean> {
         savedLabel.value = '同步冲突'
         return false
       } else {
-        if (book.value) {
-          book.value.progress = {
-            chapterId: snapshot.chapterId,
-            position: snapshot.position,
-            version: version.value
+        if (stored && e instanceof ApiError && e.status === 0) {
+          dirty.value = content.value?.id !== snapshot.chapterId || Math.abs(position.value - snapshot.position) > 0.0001
+          savedLabel.value = dirty.value ? '待保存' : '已保存到本机，联网后自动同步'
+          if (book.value) {
+            book.value.progress = snapshot
+            void saveBook(book.value).catch(cacheWarning)
           }
-          saveBook(book.value).catch(() => {})
-        }
-        if (isFromCache.value || !navigator.onLine || (e instanceof ApiError && e.status === 0)) {
-          dirty.value = false
-          savedLabel.value = '已保存到本机（离线）'
           return true
         }
-        error.value = message(e)
+        error.value = stored ? message(e) : '云端与本机保存均失败，请检查网络和存储空间。'
         savedLabel.value = '同步失败，可重试'
         return false
       }
@@ -1009,7 +1018,12 @@ async function saveProgress(): Promise<boolean> {
 async function resolveConflict(keepLocal: boolean) {
   try {
     const remote = await api<Progress>(`${path}/progress`)
-    version.value = remote?.version || 0
+    if (!keepLocal) {
+      const target = remote.chapterId || chapters.value[0]?.id
+      if (!target || !(await openChapter(target, remote.position || 0, false))) return
+      discard(props.userId, props.bookId)
+    }
+    version.value = remote.version
     conflict.value = false
     error.value = ''
     if (keepLocal) {
@@ -1017,8 +1031,11 @@ async function resolveConflict(keepLocal: boolean) {
       await saveProgress()
     } else {
       dirty.value = false
-      if (remote?.chapterId) await openChapter(remote.chapterId, remote.position, false)
-      else if (chapters.value[0]) await openChapter(chapters.value[0].id, 0, false)
+      if (book.value) {
+        book.value.progress = remote
+        void saveBook(book.value).catch(cacheWarning)
+      }
+      savedLabel.value = '已使用云端位置'
     }
   } catch (e) {
     error.value = message(e)
@@ -1031,15 +1048,37 @@ async function canLeave() {
   const saved = await saveProgress()
   if (saved && dirty.value) return saveProgress()
   if (!saved) {
-    return await showConfirm({
+    const abandon = await showConfirm({
       title: '未保存的阅读进度',
       message: '阅读进度尚未保存。确定放弃本次未保存的位置并离开吗？',
       confirmText: '放弃离开',
       cancelText: '留在本页',
       danger: true
     })
+    if (abandon) {
+      discard(props.userId, props.bookId)
+      dirty.value = false
+    }
+    return abandon
   }
   return true
+}
+
+function resumeSync() {
+  if (!active || !content.value || conflict.value || saving.value) return
+  if (dirty.value || pending(props.userId, props.bookId)) {
+    dirty.value = true
+    void saveProgress()
+  }
+}
+function checkpoint() {
+  if (!content.value || !dirty.value || conflict.value) return
+  stage(props.userId, props.bookId, { chapterId: content.value.id, position: position.value, version: version.value })
+  if (!saving.value) void saveProgress()
+}
+function visibilityChanged() {
+  if (document.hidden) checkpoint()
+  else if (navigator.onLine) resumeSync()
 }
 
 function beforeUnload(e: BeforeUnloadEvent) {
@@ -1187,7 +1226,7 @@ watch(
   () => [prefs.fontSize, prefs.lineHeight, prefs.paraSpacing, prefs.fontFamily, prefs.width, prefs.textAlign, prefs.pageMode, prefs.adaptiveWidth, prefs.indent, prefs.letterSpacing, prefs.wakeLock, prefs.chineseMode],
   () => {
     saveLocalPrefs()
-    if (content.value) restore(position.value)
+    if (content.value && !chapterLoading.value) void restore(position.value, anchor)
   }
 )
 
@@ -1195,7 +1234,7 @@ watch(
   () => props.initialChapter,
   (nextChapter) => {
     if (nextChapter && nextChapter !== content.value?.id && !loading.value) {
-      void openChapter(nextChapter, 0, false)
+      void openChapter(nextChapter)
     }
   }
 )
@@ -1209,7 +1248,7 @@ watch(
 
 let readingResizeObserver: ResizeObserver | undefined
 function handleResize() {
-  if (prefs.pageMode === 'slide' && content.value) void restore(position.value)
+  if (content.value && !chapterLoading.value && !restoring) void restore(position.value, anchor)
 }
 
 function onFullscreenChange() {
@@ -1223,6 +1262,10 @@ onMounted(() => {
   if (prefs.wakeLock) void requestWakeLock()
   void refreshCachedChapterIds()
   window.addEventListener('beforeunload', beforeUnload)
+  window.addEventListener('pagehide', checkpoint)
+  window.addEventListener('online', resumeSync)
+  window.addEventListener('offline', checkpoint)
+  document.addEventListener('visibilitychange', visibilityChanged)
   window.addEventListener('keydown', keydown)
   window.addEventListener('resize', handleResize)
   readingResizeObserver = new ResizeObserver(handleResize)
@@ -1233,6 +1276,12 @@ onMounted(() => {
 
 onUnmounted(() => {
   active = false
+  clearTimeout(anchorTimer)
+  invalidate()
+  window.removeEventListener('pagehide', checkpoint)
+  window.removeEventListener('online', resumeSync)
+  window.removeEventListener('offline', checkpoint)
+  document.removeEventListener('visibilitychange', visibilityChanged)
   clearTimeout(timer)
   clearTimeout(slideLockTimer)
   clearTimeout(slideSnapTimer)
@@ -2036,6 +2085,7 @@ defineExpose({canLeave})
             <p
               v-for="(p, i) in paragraphs"
               :key="i"
+              :data-paragraph="i"
               :class="['chapter-paragraph', { 'tts-active-paragraph': ttsActive && ttsIndex === i }]"
             >
               {{ p }}

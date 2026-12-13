@@ -1,0 +1,394 @@
+/* ==========================================================================
+   Modern App Layout & Velvet Sidebar Architecture
+   ========================================================================== */
+
+.app-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  min-height: 100dvh;
+}
+
+.sidebar {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 28px 16px 20px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line);
+  box-shadow: none;
+  z-index: 20;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 1.5px;
+  color: var(--ink);
+  transition: transform var(--transition-fast);
+}
+
+.brand:hover {
+  transform: scale(1.02);
+}
+
+.brand small {
+  display: block;
+  letter-spacing: 2px;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 600;
+  margin-top: 3px;
+  color: var(--muted);
+}
+
+.brand-symbol {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 40px;
+  background: var(--accent-light);
+  border: 1px solid rgba(37, 99, 235, 0.2);
+  border-radius: var(--radius-md);
+  color: var(--accent);
+  box-shadow: none;
+}
+
+.nav-caption {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--muted-light);
+  margin: 28px 12px 10px;
+  margin: 40px 12px 14px;
+  text-transform: uppercase;
+}
+
+.sidebar nav {
+  display: grid;
+  gap: 8px;
+}
+
+.sidebar nav .nav-caption {
+  margin: 28px 12px 10px;
+}
+
+/* Modern Pill Navigation Link */
+.sidebar nav > a {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted);
+  border: 1px solid transparent;
+  transition: color var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
+  position: relative;
+}
+
+.sidebar nav > a svg {
+  width: 20px;
+  height: 20px;
+  color: var(--muted-light);
+  transition: color var(--transition-fast);
+}
+
+.sidebar nav > a:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+.sidebar nav > a:hover svg {
+  color: var(--ink);
+}
+
+.sidebar nav > a.active {
+  background: var(--accent-light);
+  color: var(--accent);
+  font-weight: 600;
+  border-color: rgba(37, 99, 235, 0.2);
+  box-shadow: none;
+}
+
+.sidebar nav > a.active svg {
+  color: var(--accent);
+}
+
+.sidebar-bottom {
+  margin-top: auto;
+  padding-top: 24px;
+}
+
+.quiet-note {
+  font-family: var(--font-serif);
+  color: #92a190;
+  line-height: 2;
+  font-size: 16px;
+  letter-spacing: 2px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 18px 12px;
+  margin-bottom: 20px;
+}
+
+.account {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface-hover);
+  border: 1px solid var(--line);
+}
+
+.avatar {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: #ffffff;
+  font: 600 15px var(--font-serif);
+  box-shadow: none;
+}
+
+.account > div {
+  min-width: 0;
+}
+
+.account strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.account small {
+  display: block;
+  color: var(--muted);
+  margin-top: 2px;
+  font-size: 11px;
+}
+
+.account-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 14px;
+  padding: 0 4px;
+}
+
+.account-actions a {
+  font-size: 12px;
+  color: var(--muted);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  transition: color var(--transition-fast);
+}
+
+.account-actions a:hover {
+  color: var(--ink);
+}
+
+.account-actions button {
+  border: 0;
+  background: transparent;
+  color: #a4b3a2;
+  padding: 6px;
+  min-height: auto;
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+}
+
+.account-actions button:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* ==========================================================================
+   Main Content Area & Modern Fluid Grids
+   ========================================================================== */
+
+.main-content {
+  width: 100%;
+  max-width: 1560px;
+  padding: 48px clamp(24px, 4.5vw, 64px) 48px;
+  margin: 0 auto;
+  min-width: 0;
+}
+
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 36px;
+}
+
+.page-header h1 {
+  margin: 6px 0 10px;
+}
+
+.page-header p {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.header-symbol {
+  color: var(--accent);
+  opacity: 0.8;
+}
+
+/* Hero "Continue Reading" banner - High Polish */
+.continue-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  padding: 36px 44px;
+  background: linear-gradient(135deg, rgba(var(--surface-rgb), 0.95), rgba(var(--surface-rgb), 0.75));
+  backdrop-filter: blur(12px);
+  margin-bottom: 40px;
+  box-shadow: var(--shadow-card);
+  position: relative;
+  overflow: hidden;
+}
+
+.continue-card::after {
+  content: '';
+  position: absolute;
+  top: -60px;
+  right: -60px;
+  width: 240px;
+  height: 240px;
+  background: radial-gradient(circle, rgba(154, 72, 43, 0.08) 0%, transparent 70%);
+  pointer-events: none;
+}
+
+.continue-card h2 {
+  font-size: 28px;
+  margin: 10px 0 6px;
+}
+
+.continue-card p {
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 24px;
+}
+
+.continue-decoration {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  color: var(--accent);
+  opacity: 0.45;
+}
+
+.continue-decoration span {
+  writing-mode: vertical-rl;
+  letter-spacing: 8px;
+  font: 18px var(--font-serif);
+}
+
+/* Toolbar & Pill Filter Tabs */
+.library-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-bottom: 20px;
+  margin-bottom: 28px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: rgba(var(--surface-rgb), 0.7);
+  padding: 5px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line);
+}
+
+.tabs button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 8px 18px;
+  min-height: 36px;
+  border-radius: var(--radius-full);
+  box-shadow: none;
+  font-size: 13px;
+}
+
+.tabs button:hover {
+  color: var(--ink);
+  background: var(--surface-hover);
+  transform: none;
+}
+
+.tabs button.selected {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-subtle);
+}
+
+.toolbar-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.search-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  padding: 0 16px;
+  background: var(--surface);
+  color: var(--muted);
+  box-shadow: var(--shadow-subtle);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.search-input:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-light);
+}
+
+.search-input input {
+  background: transparent;
+  border: 0;
+  padding: 10px 0;
+  max-width: 200px;
+  font-size: 13px;
+  box-shadow: none;
+}
+
+.search-input input:focus {
+  box-shadow: none;
+}
+
+.toolbar-controls select {
+  font-size: 13px;
+  border-radius: var(--radius-full);
+  padding: 9px 16px;
+}

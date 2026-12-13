@@ -13,7 +13,7 @@ COPY . .
 COPY --from=frontend /src/web/dist/ ./cmd/reader/static/
 ARG TARGETOS
 ARG TARGETARCH
-RUN go test ./... && CGO_ENABLED=0 GOOS=${TARGETOS:-$(go env GOOS)} GOARCH=${TARGETARCH:-$(go env GOARCH)} go build -trimpath -ldflags="-s -w" -o /out/reader ./cmd/reader
+RUN go vet ./... && go test ./... && CGO_ENABLED=0 GOOS=${TARGETOS:-$(go env GOOS)} GOARCH=${TARGETARCH:-$(go env GOARCH)} go build -trimpath -ldflags="-s -w" -o /out/reader ./cmd/reader
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* && useradd --uid 10001 --create-home reader && mkdir -p /data/books /data/tmp && chown -R reader:reader /data

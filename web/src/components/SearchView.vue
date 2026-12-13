@@ -39,6 +39,11 @@ interface SourceStatus {
 const sources = ref<Source[]>([])
 const selected = ref<string[]>([])
 const keyword = ref('')
+const searchInput = ref<HTMLInputElement | null>(null)
+function clearKeyword() {
+  keyword.value = ''
+  searchInput.value?.focus()
+}
 const results = ref<SearchResult[]>([])
 const loading = ref(true)
 const searching = ref(false)
@@ -420,14 +425,14 @@ function changeResultPage(p: number) {
   resultPage.value = p
   const el = document.getElementById('search-results-anchor')
   if (el) {
-    el.scrollIntoView({ behavior: 'smooth' })
+    el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
   }
 }
 
 async function search() {
   if (searching.value) {
+    if (keyword.value.trim() === searchedKeyword.value) return
     stopSearch()
-    return
   }
   const kw = keyword.value.trim()
   if (!kw) return
@@ -470,19 +475,22 @@ async function search() {
     searchSeconds.value = Math.round(((Date.now() - startTime) / 1000) * 10) / 10
   }, 100)
 
-  abortCtrl = new AbortController()
+  const request = new AbortController()
+  abortCtrl = request
 
   try {
     await streamSearch(
       { keyword: kw, sourceIds: targetIds, timeoutSeconds: timeoutSeconds.value },
       {
         onStart: (data: StreamSearchStart) => {
+          if (request.signal.aborted) return
           totalSources.value = data.total
           if (data.total === 0) {
             error.value = '当前没有已启用的书源，请先前往「书源管理」导入并启用书源。'
           }
         },
         onProgress: (p: StreamSearchProgress) => {
+          if (request.signal.aborted) return
           completedSources.value = p.completed
           currentSearchingSource.value = p.sourceName
           if (!sourceStatuses.value[p.sourceId]) {
@@ -519,14 +527,8 @@ async function search() {
           }
         },
         onDone: () => {
-          searching.value = false
-          searched.value = true
-          currentSearchingSource.value = ''
-          if (timerId) {
-            clearInterval(timerId)
-            timerId = null
-          }
-          abortCtrl = null
+          if (request.signal.aborted) return
+
           if (!results.value.length && totalSources.value > 0) {
             const list = Object.values(sourceStatuses.value)
             const timeoutCnt = list.filter(s => s.status === 'timeout').length
@@ -537,10 +539,10 @@ async function search() {
           }
         }
       },
-      abortCtrl.signal
+      request.signal
     )
   } catch (e: any) {
-    if (abortCtrl?.signal.aborted) {
+    if (request.signal.aborted) {
       return
     }
     try {
@@ -549,22 +551,26 @@ async function search() {
         sourceIds: targetIds,
         timeoutSeconds: timeoutSeconds.value
       }) || []
+      if (request.signal.aborted) return
       results.value = sortResultsByRelevance(
         fallback.filter(item => scoreResult(item, kw) > 0),
         kw
       )
     } catch (err) {
+      if (request.signal.aborted) return
       error.value = message(err)
     }
   } finally {
-    searching.value = false
-    searched.value = true
-    currentSearchingSource.value = ''
-    if (timerId) {
-      clearInterval(timerId)
-      timerId = null
+    if (!request.signal.aborted) {
+      searching.value = false
+      searched.value = true
+      currentSearchingSource.value = ''
+      if (timerId) {
+        clearInterval(timerId)
+        timerId = null
+      }
+      abortCtrl = null
     }
-    abortCtrl = null
   }
 }
 
@@ -617,6 +623,7 @@ async function readNow(result: SearchResult) {
 
 function applyHashQuery() {
   const hash = location.hash || ''
+  if (hash.split('?')[0] !== '#/search') return
   const qIdx = hash.indexOf('?')
   if (qIdx < 0) return
   const params = new URLSearchParams(hash.slice(qIdx + 1))
@@ -638,6 +645,7 @@ function applyHashQuery() {
 onMounted(() => {
   applyHashQuery()
   load()
+  window.addEventListener('keydown', handleKeydown)
   window.addEventListener('hashchange', applyHashQuery)
 })
 
@@ -645,9 +653,11 @@ onMounted(() => {
 onActivated(() => {
   applyHashQuery()
   window.addEventListener('keydown', handleKeydown)
+  window.addEventListener('hashchange', applyHashQuery)
 })
 onDeactivated(() => {
   window.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener('hashchange', applyHashQuery)
   showPickerModal.value = false
 })
 
@@ -667,7 +677,7 @@ onUnmounted(() => {
     <Globe2 class="header-symbol" :size="38" :stroke-width="1.2" />
   </header>
 
-  <form class="panel search-panel" @submit.prevent="search">
+  <form role="search" class="panel search-panel" @submit.prevent="search">
     <!-- 高对比度一体化搜书输入框（放大镜与输入框合体） -->
     <div class="search-bar-row">
       <div class="search-input-box">
@@ -676,6 +686,10 @@ onUnmounted(() => {
         </span>
         <input
           v-model="keyword"
+          ref="searchInput"
+          enterkeyhint="search"
+          autocomplete="off"
+          @keydown.esc="!searching && clearKeyword()"
           required
           aria-label="搜索书名或作者"
           placeholder="搜索书名或作者…"
@@ -685,7 +699,7 @@ onUnmounted(() => {
           type="button"
           class="search-clear-btn"
           aria-label="清空输入"
-          @click="keyword = ''"
+          @click="clearKeyword"
         >
           <X :size="16" />
         </button>
@@ -716,7 +730,7 @@ onUnmounted(() => {
       <span class="search-history-label"><Clock :size="12" /> 最近</span>
       <div class="search-history-pills">
         <span v-for="h in searchHistory" :key="h" class="history-chip">
-          <button type="button" class="history-chip-text" @click="searchFromHistory(h)">{{ h }}</button>
+          <button type="button" class="history-chip-text" :title="h" @click="searchFromHistory(h)">{{ h }}</button>
           <button type="button" class="history-chip-del" :aria-label="`删除历史 ${h}`" @click.stop="removeHistory(h)">
             <X :size="11" />
           </button>
@@ -757,6 +771,7 @@ onUnmounted(() => {
             <button
               type="button"
               :class="['scope-tab-btn', { active: activePreset === 'all' }]"
+              :aria-pressed="activePreset === 'all'"
               :disabled="searching || !enabled.length"
               @click="applyPreset('all')"
             >
@@ -765,6 +780,7 @@ onUnmounted(() => {
             <button
               type="button"
               :class="['scope-tab-btn', { active: activePreset === 'top20' }]"
+              :aria-pressed="activePreset === 'top20'"
               :disabled="searching || !enabled.length"
               @click="applyPreset('top20')"
             >
@@ -773,6 +789,7 @@ onUnmounted(() => {
             <button
               type="button"
               :class="['scope-tab-btn', { active: activePreset === 'top50' }]"
+              :aria-pressed="activePreset === 'top50'"
               :disabled="searching || !enabled.length"
               @click="applyPreset('top50')"
             >
@@ -796,6 +813,7 @@ onUnmounted(() => {
             <button
               type="button"
               :class="['scope-tab-btn', 'picker-trigger-btn', { active: activePreset === 'custom' }]"
+              :aria-pressed="activePreset === 'custom'"
               :disabled="searching || !enabled.length"
               @click="openPicker"
             >
@@ -905,6 +923,7 @@ onUnmounted(() => {
         <button
           type="button"
           :class="['filter-pill', { active: sourceFilter === 'hasBooks' }]"
+          :aria-pressed="sourceFilter === 'hasBooks'"
           @click="sourceFilter = 'hasBooks'"
         >
           有结果 ({{ hitSourcesCount }})
@@ -913,6 +932,7 @@ onUnmounted(() => {
           v-if="activeSearchingSources.length > 0"
           type="button"
           :class="['filter-pill', { active: sourceFilter === 'searching' }]"
+          :aria-pressed="sourceFilter === 'searching'"
           @click="sourceFilter = 'searching'"
         >
           检索中 ({{ activeSearchingSources.length }})
@@ -920,6 +940,7 @@ onUnmounted(() => {
         <button
           type="button"
           :class="['filter-pill', { active: sourceFilter === 'all' }]"
+          :aria-pressed="sourceFilter === 'all'"
           @click="sourceFilter = 'all'"
         >
           全部已选 ({{ Object.keys(sourceStatuses).length }})
@@ -984,6 +1005,7 @@ onUnmounted(() => {
         <button
           type="button"
           :class="['mode-tab-btn', { active: viewMode === 'aggregated' }]"
+          :aria-pressed="viewMode === 'aggregated'"
           @click="viewMode = 'aggregated'; resultPage = 1"
           title="聚合展示"
         >
@@ -993,6 +1015,7 @@ onUnmounted(() => {
         <button
           type="button"
           :class="['mode-tab-btn', { active: viewMode === 'flat' }]"
+          :aria-pressed="viewMode === 'flat'"
           @click="viewMode = 'flat'; resultPage = 1"
           title="平铺展示"
         >
@@ -1418,8 +1441,8 @@ onUnmounted(() => {
   border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--paper);
-  overflow: hidden;
-  transition: border-color 0.15s ease;
+  max-width: 100%;
+  transition: border-color var(--transition-fast);
 }
 
 .history-chip:hover {
@@ -1434,6 +1457,8 @@ onUnmounted(() => {
   font-size: 12px;
   padding: 3px 6px 3px 10px;
   cursor: pointer;
+  min-width: 0;
+  display: block;
   max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1441,6 +1466,7 @@ onUnmounted(() => {
 }
 
 .history-chip-del {
+  flex-shrink: 0;
   appearance: none;
   border: none;
   background: transparent;
@@ -1467,5 +1493,30 @@ onUnmounted(() => {
 
 .history-clear-btn:hover {
   color: var(--accent);
+}
+.search-history-row button {
+  box-shadow: none;
+  min-height: 36px;
+  transform: none;
+}
+.history-chip-del { min-width: 32px; padding: 4px; }
+.search-bar-row .search-input-box,
+.search-bar-row .search-main-btn { border-radius: var(--radius-md); }
+.search-bar-row .search-main-btn { box-shadow: var(--shadow-subtle); }
+.scope-summary-pill { overflow-wrap: anywhere; white-space: normal; }
+.scope-header-left { min-width: 0; }
+.scope-header-right { flex-shrink: 0; }
+.source-scope-presets, .scope-group-select { min-width: 0; max-width: 100%; }
+@media (max-width: 768px) {
+  .scope-setting-row { align-items: stretch; gap: 8px; }
+}
+@media (max-width: 480px) {
+  .search-bar-row .search-main-btn { padding: 0 12px; }
+  .search-bar-row .search-main-btn svg, .search-icon-slot, .scope-header-right span { display: none; }
+  .scope-collapse-header, .scope-collapse-body { padding: 12px; }
+  .scope-header-left { gap: 6px; }
+  .scope-group-select { max-width: 100%; }
+  .search-history-pills { order: 1; flex-basis: 100%; }
+  .history-clear-btn { margin-left: auto; }
 }
 </style>

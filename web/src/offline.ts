@@ -4,6 +4,22 @@ import type { Book, Chapter, ChapterContent } from './types'
 export const DB_NAME = 'reader_offline_v1'
 export const DB_VERSION = 1
 
+// Only plain JSON DTOs cross this boundary. Nested Vue proxies cannot be cloned by IDB.
+function committed(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(tx.error ?? new Error('本机存储事务已取消'))
+  })
+}
+
+async function put(store: string, record: unknown) {
+  const data = JSON.parse(JSON.stringify(record))
+  const db = await openOfflineDB()
+  const tx = db.transaction(store, 'readwrite')
+  tx.objectStore(store).put(data)
+  await committed(tx)
+}
+
 export interface CachedBookRecord extends Book {
   cachedAt?: number
 }
@@ -88,20 +104,13 @@ export function openOfflineDB(): Promise<IDBDatabase> {
 }
 
 export async function saveBook(book: Book): Promise<void> {
-  const db = await openOfflineDB()
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('books', 'readwrite')
-    const store = tx.objectStore('books')
-    const req = store.put({ ...book, cachedAt: Date.now() })
-    req.onsuccess = () => resolve()
-    req.onerror = () => reject(req.error)
-  })
+  await put('books', { ...book, cachedAt: Date.now() })
 }
 
 export async function getBook(bookId: string): Promise<Book | null> {
   try {
     const db = await openOfflineDB()
-    return new Promise((resolve, reject) => {
+    return await new Promise<Book | null>((resolve, reject) => {
       const tx = db.transaction('books', 'readonly')
       const store = tx.objectStore('books')
       const req = store.get(bookId)
@@ -114,20 +123,13 @@ export async function getBook(bookId: string): Promise<Book | null> {
 }
 
 export async function saveChapters(bookId: string, chapters: Chapter[]): Promise<void> {
-  const db = await openOfflineDB()
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('chapters', 'readwrite')
-    const store = tx.objectStore('chapters')
-    const req = store.put({ bookId, chapters, cachedAt: Date.now() })
-    req.onsuccess = () => resolve()
-    req.onerror = () => reject(req.error)
-  })
+  await put('chapters', { bookId, chapters, cachedAt: Date.now() })
 }
 
 export async function getChapters(bookId: string): Promise<Chapter[] | null> {
   try {
     const db = await openOfflineDB()
-    return new Promise((resolve, reject) => {
+    return await new Promise<Chapter[] | null>((resolve, reject) => {
       const tx = db.transaction('chapters', 'readonly')
       const store = tx.objectStore('chapters')
       const req = store.get(bookId)
@@ -145,21 +147,13 @@ export async function saveChapterContent(
   title: string,
   content: string
 ): Promise<void> {
-  const db = await openOfflineDB()
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('chapter_contents', 'readwrite')
-    const store = tx.objectStore('chapter_contents')
-    const record: CachedChapterContent = {
+  await put('chapter_contents', {
       key: `${bookId}:${chapterId}`,
       bookId,
       chapterId,
       title,
       content,
       cachedAt: Date.now()
-    }
-    const req = store.put(record)
-    req.onsuccess = () => resolve()
-    req.onerror = () => reject(req.error)
   })
 }
 
@@ -169,7 +163,7 @@ export async function getChapterContent(
 ): Promise<CachedChapterContent | null> {
   try {
     const db = await openOfflineDB()
-    return new Promise((resolve, reject) => {
+    return await new Promise<CachedChapterContent | null>((resolve, reject) => {
       const tx = db.transaction('chapter_contents', 'readonly')
       const store = tx.objectStore('chapter_contents')
       const req = store.get(`${bookId}:${chapterId}`)
@@ -184,7 +178,7 @@ export async function getChapterContent(
 export async function getCachedChapterIds(bookId: string): Promise<Set<string>> {
   try {
     const db = await openOfflineDB()
-    return new Promise((resolve, reject) => {
+    return await new Promise<Set<string>>((resolve, reject) => {
       const tx = db.transaction('chapter_contents', 'readonly')
       const store = tx.objectStore('chapter_contents')
       const index = store.index('bookId')
@@ -209,7 +203,6 @@ export async function getCachedChapterIds(bookId: string): Promise<Set<string>> 
 }
 
 export async function removeBookCache(bookId: string): Promise<void> {
-  try {
     const db = await openOfflineDB()
     const tx = db.transaction(['books', 'chapters', 'chapter_contents'], 'readwrite')
     tx.objectStore('books').delete(bookId)
@@ -224,11 +217,7 @@ export async function removeBookCache(bookId: string): Promise<void> {
         }
       }
     }
-    await new Promise<void>((resolve, reject) => {
-      tx.oncomplete = () => resolve()
-      tx.onerror = () => reject(tx.error)
-    })
-  } catch {}
+    await committed(tx)
 }
 
 export async function batchCacheChapters({
@@ -303,6 +292,7 @@ export async function batchCacheChapters({
         })
         return { cached: newlyCached, total, cancelled: true }
       }
+      throw new Error(`无法缓存章节：${ch.title}`)
     }
 
     processed++

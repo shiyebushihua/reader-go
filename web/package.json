@@ -1,22 +1,26 @@
 {
   "name": "readergo-web",
   "private": true,
-  "version": "1.0.0",
+  "version": "0.0.37",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "typecheck": "vue-tsc --noEmit",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "node --test tests/frontend.test.mjs"
+    "test": "node --test tests/frontend.test.mjs",
+    "test:e2e": "playwright test",
+    "format": "prettier --write src"
   },
   "dependencies": {
     "lucide-vue-next": "0.468.0",
     "vue": "3.5.44"
   },
   "devDependencies": {
+    "@playwright/test": "^1.56.1",
     "@types/node": "22.10.5",
     "@vitejs/plugin-vue": "5.2.1",
+    "prettier": "^3.5.3",
     "typescript": "5.7.3",
     "vite": "6.4.5",
     "vue-tsc": "2.2.0"

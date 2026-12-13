@@ -1,6 +1,6 @@
 export interface User { id:string; username:string; role:'admin'|'user'; status:'active'|'disabled'; mustChangePassword:boolean; createdAt:string }
 export interface Source { id:string; name:string; url:string; group:string; enabled:boolean; rule?:Record<string,unknown>; updatedAt:string }
-export interface Progress { chapterId:string; position:number; version:number }
+export interface Progress { chapterId:string; position:number; version:number; chapterTitle?:string; chapterIndex?:number }
 export interface Book { id:string; title:string; author:string; cover:string; intro:string; kind:'online'|'txt'|'epub'|'local'; group:string; sourceId:string; sourceName?:string; url:string; chapterCount:number; progress:Progress|null; createdAt:string }
 export interface Chapter { id:string; title:string; index:number; cached?:boolean }
 export interface ChapterContent { id:string; title:string; content:string; format:'text'|'html' }

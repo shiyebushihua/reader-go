@@ -1,0 +1,94 @@
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media(max-width:480px) {
+  .app-layout {
+    grid-template-columns: minmax(0,1fr);
+  }
+  .main-content {
+    padding: 16px 12px env(safe-area-inset-bottom, 24px);
+  }
+  .search-hud {
+    padding: 12px 14px;
+  }
+  .stream-badge {
+    font-size: 11px;
+    padding: 3px 8px;
+  }
+}
+/* Brand version container & badge */
+.brand-badge-container {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.app-version-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface-hover);
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  cursor: pointer;
+  user-select: none;
+  line-height: 1.4;
+  letter-spacing: 0.2px;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.app-version-tag:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--surface);
+}
+
+.app-version-tag:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Compact Search HUD & Expand Toggle */
+.hud-expand-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.hud-expand-toggle-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--line-strong);
+}
+
+.hud-expand-toggle-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.search-hud-details {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}

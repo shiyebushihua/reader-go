@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import {
   Plus,
   Search,
@@ -15,37 +15,25 @@ import {
   Trash2,
   LayoutGrid,
   List as ListIcon,
-  Tag,
-  CheckCircle2,
-  AlertCircle
+  Ellipsis, HardDrive, CheckCircle2, Circle
 } from 'lucide-vue-next'
 import { api, id, message } from '../api'
 import { removeBookCache } from '../offline'
 import { showConfirm } from '../confirm'
-import type { Book, Chapter } from '../types'
+import type { Book } from '../types'
 import BookCover from './BookCover.vue'
-
-// 模块级书架与续读标题缓存，避免切页、阅读器退回时触发骨架屏与白屏闪烁
-let cachedBooks: Book[] = []
-let cachedContinuingTitle = ''
-
-if (typeof window !== 'undefined') {
-  const clearShelfCache = () => {
-    cachedBooks = []
-    cachedContinuingTitle = ''
-  }
-  window.addEventListener('session-expired', clearShelfCache)
-  window.addEventListener('user-logged-out', clearShelfCache)
-}
+import LibraryCache from './LibraryCache.vue'
+import { books, load, loaded, loading, refreshing, loadError, progressInfo, session, updateShelf } from '../stores/library'
 
 const props = defineProps<{ importMode: boolean }>()
 
-const books = ref<Book[]>(cachedBooks)
-const loading = ref(cachedBooks.length === 0)
-const refreshing = ref(false)
 const error = ref('')
 const notice = ref('')
-const removingId = ref('')
+const removing = ref(false)
+const managing = ref(false)
+const selected = ref(new Set<string>())
+const menu = ref('')
+const cacheOpen = ref(false)
 const query = ref('')
 const group = ref('')
 const sort = ref('recent')
@@ -54,9 +42,6 @@ const file = ref<File | null>(null)
 const importing = ref(false)
 const dragging = ref(false)
 const imported = ref<Book | null>(null)
-
-// 续读卡片的最新章节名称
-const continuingChapterTitle = ref(cachedContinuingTitle)
 
 // 分页控制
 const page = ref(1)
@@ -69,9 +54,16 @@ function cleanAuthor(author: string): string {
 
 const groups = computed(() => [...new Set(books.value.map(b => b.group).filter(Boolean))])
 
-const isDuplicateTitle = (title: string) => {
-  return books.value.filter(b => b.title.trim() === title.trim()).length > 1
-}
+const duplicates = computed(() => {
+  const titles = new Set<string>()
+  const repeated = new Set<string>()
+  for (const book of books.value) {
+    const title = book.title.trim()
+    if (titles.has(title)) repeated.add(title)
+    titles.add(title)
+  }
+  return repeated
+})
 
 const filtered = computed(() => {
   const list = books.value.filter(
@@ -95,55 +87,68 @@ watch([query, group, sort], () => {
 
 const continuing = computed(() => books.value.find(b => b.progress))
 
-async function fetchContinuingChapterTitle(bookItem: Book) {
-  if (!bookItem?.id || !bookItem.progress?.chapterId) {
-    continuingChapterTitle.value = ''
-    cachedContinuingTitle = ''
-    return
-  }
-  try {
-    const chapters = await api<Chapter[]>(`/books/${id(bookItem.id)}/chapters`)
-    const target = chapters?.find(c => c.id === bookItem.progress?.chapterId)
-    if (target) {
-      continuingChapterTitle.value = target.title
-      cachedContinuingTitle = target.title
-    } else {
-      continuingChapterTitle.value = ''
-      cachedContinuingTitle = ''
-    }
-  } catch {
-    // 保留已有缓存标题，避免网络抖动导致闪现
+watch(totalPages, count => { page.value = Math.min(page.value, count) })
+watch(groups, list => { if (!list.includes(group.value)) group.value = '' })
+watch(books, list => {
+  const ids = new Set(list.map(b => b.id))
+  selected.value.forEach(key => { if (!ids.has(key)) selected.value.delete(key) })
+  if (!list.length) finishManaging()
+})
+watch([query, group, sort], finishManaging)
+
+function finishManaging() {
+  managing.value = false
+  selected.value.clear()
+}
+
+function toggle(book: Book) {
+  if (removing.value) return
+  if (!selected.value.delete(book.id)) selected.value.add(book.id)
+}
+
+function selectPage() {
+  const all = pagedBooks.value.every(b => selected.value.has(b.id))
+  for (const b of pagedBooks.value) {
+    if (all) selected.value.delete(b.id)
+    else selected.value.add(b.id)
   }
 }
 
-watch(continuing, (newVal) => {
-  if (newVal) {
-    fetchContinuingChapterTitle(newVal)
-  }
-}, { immediate: true })
-
-async function load(isManual = false) {
-  if (books.value.length === 0) {
-    loading.value = true
-  } else if (isManual) {
-    refreshing.value = true
-  }
-  error.value = ''
-  try {
-    const list = (await api<Book[]>('/books')) || []
-    books.value = list
-    cachedBooks = list
-    if (continuing.value) {
-      fetchContinuingChapterTitle(continuing.value)
-    }
-  } catch (e) {
-    error.value = books.value.length === 0
-      ? `加载书架失败：${message(e)}`
-      : `书架后台同步失败（当前显示本地缓存）：${message(e)}`
-  } finally {
-    loading.value = false
-    refreshing.value = false
-  }
+let hold: number | undefined
+let origin = [0, 0]
+let suppressClick = ''
+function cancelHold() {
+  window.clearTimeout(hold)
+  hold = undefined
+}
+function startHold(event: PointerEvent, book: Book) {
+  cancelHold()
+  suppressClick = ''
+  if (event.pointerType !== 'touch' || !event.isPrimary || managing.value || removing.value || (event.target as Element).closest('.shelf-menu')) return
+  origin = [event.clientX, event.clientY]
+  hold = window.setTimeout(() => {
+    menu.value = ''
+    managing.value = true
+    selected.value.add(book.id)
+    suppressClick = book.id
+  }, 520)
+}
+function moveHold(event: PointerEvent) {
+  if (hold !== undefined && Math.hypot(event.clientX - origin[0], event.clientY - origin[1]) > 10) cancelHold()
+}
+function cardClick(event: MouseEvent, book: Book) {
+  if (!managing.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (suppressClick !== book.id || event.detail === 0) toggle(book)
+  suppressClick = ''
+}
+function closeMenu(event: Event) {
+  if (!(event.target as Element)?.closest?.('.shelf-menu')) menu.value = ''
+}
+function syncCache() {
+  cacheOpen.value = !props.importMode && new URLSearchParams(location.hash.split('?')[1]).get('cache') === '1'
+  menu.value = ''
 }
 
 function select(f?: File) {
@@ -179,11 +184,12 @@ async function upload() {
   error.value = ''
   const body = new FormData()
   body.append('file', file.value)
+  const epoch = session.value
   try {
-    imported.value = await api<Book>('/imports', 'POST', body)
-    if (imported.value) {
-      cachedBooks = [imported.value, ...cachedBooks.filter(b => b.id !== imported.value?.id)]
-    }
+    const result = await api<Book>('/imports', 'POST', body)
+    if (session.value !== epoch) return
+    imported.value = result
+    if (result) updateShelf(epoch, result.id, result)
     file.value = null
   } catch (e) {
     error.value = message(e)
@@ -192,55 +198,56 @@ async function upload() {
   }
 }
 
-function openReaderDirect(bookId: string) {
-  location.hash = `/read/${id(bookId)}`
-}
-
-function openBookDetail(bookId: string) {
-  location.hash = `/book/${id(bookId)}`
-}
-
-async function removeBook(book: Book) {
-  if (removingId.value) return
-  const ok = await showConfirm({
-    title: '移除书籍',
-    message: `确定从书架移除《${book.title}》吗？`,
-    confirmText: '确认移除',
-    cancelText: '取消',
-    danger: true
-  })
-  if (!ok) return
-  removingId.value = book.id
-  error.value = ''
-  notice.value = ''
+async function removeBooks(targets: Book[]) {
+  menu.value = ''
+  if (!targets.length || removing.value) return
+  const epoch = session.value
+  removing.value = true
   try {
-    await api(`/books/${id(book.id)}`, 'DELETE')
-    await removeBookCache(book.id)
-    books.value = books.value.filter(b => b.id !== book.id)
-    cachedBooks = books.value
-    if (continuing.value) {
-      fetchContinuingChapterTitle(continuing.value)
-    } else {
-      continuingChapterTitle.value = ''
-      cachedContinuingTitle = ''
+    const name = targets.length === 1 ? `《${targets[0].title}》` : `选中的 ${targets.length} 本书`
+    const ok = await showConfirm({ title: '移除书籍', message: `确定从书架移除${name}并清理本机缓存吗？`, confirmText: '确认移除', cancelText: '取消', danger: true })
+    if (!ok || epoch !== session.value) return
+    error.value = notice.value = ''
+    let count = 0
+    let cleanupFailures = 0
+    for (const book of targets) {
+      if (epoch !== session.value) return
+      try {
+        await api(`/books/${id(book.id)}`, 'DELETE')
+      } catch (e) {
+        error.value = `《${book.title}》移除失败：${message(e)}`
+        continue
+      }
+      if (epoch !== session.value) return
+      updateShelf(epoch, book.id)
+      count++
+      try {
+        await removeBookCache(book.id)
+      } catch {
+        cleanupFailures++
+      }
     }
-    if (pagedBooks.value.length === 0 && page.value > 1) {
-      page.value = Math.max(1, totalPages.value)
-    }
-    notice.value = `《${book.title}》已从书架移除。`
-    setTimeout(() => {
-      if (notice.value.includes(book.title)) notice.value = ''
-    }, 3000)
-  } catch (e) {
-    error.value = message(e)
+    notice.value = `已从书架移除 ${count} / ${targets.length} 本。`
+    if (cleanupFailures) error.value += ` ${cleanupFailures} 本已移除，但本机缓存清理失败。`
+    if (count === targets.length) finishManaging()
   } finally {
-    removingId.value = ''
+    removing.value = false
   }
 }
 
 onMounted(() => {
-  if (!props.importMode) load()
-  else loading.value = false
+  if (props.importMode) return
+  syncCache()
+  window.addEventListener('hashchange', syncCache)
+  document.addEventListener('click', closeMenu)
+  document.addEventListener('focusin', closeMenu)
+  load()
+})
+onUnmounted(() => {
+  cancelHold()
+  window.removeEventListener('hashchange', syncCache)
+  document.removeEventListener('click', closeMenu)
+  document.removeEventListener('focusin', closeMenu)
 })
 </script>
 
@@ -249,7 +256,7 @@ onMounted(() => {
     <div>
       <h1>
         {{ importMode ? '导入书籍' : '我的书架' }}
-        <span v-if="!importMode && (!loading || books.length)" class="count">{{ books.length }}</span>
+        <span v-if="!importMode && loaded" class="count">{{ books.length }}</span>
       </h1>
       
     </div>
@@ -261,7 +268,10 @@ onMounted(() => {
   </header>
 
   <div v-if="error" class="error" role="alert">
-    {{ error }} <button v-if="!importMode" class="text-button" @click="load()">重试</button>
+    {{ error }} <button class="text-button" @click="error = ''">关闭</button>
+  </div>
+  <div v-if="!importMode && loadError" class="error" role="alert">
+    {{ loadError }} <button class="text-button" @click="load(true)">重试</button>
   </div>
   <div v-if="notice" class="success" role="status">
     {{ notice }}
@@ -343,23 +353,28 @@ onMounted(() => {
 
   <!-- 正常书架页面 -->
   <template v-else>
+    <div class="shelf-tools">
+      <a class="button secondary small" href="#/library?cache=1" :aria-expanded="cacheOpen"><HardDrive :size="16" />本机缓存</a>
+      <button v-if="books.length && !managing" class="button secondary small" @click="managing = true">批量管理</button>
+    </div>
+    <LibraryCache v-if="cacheOpen" />
     <!-- 续读卡片（增加章节名与明确进度表达，消除歧义） -->
     <section v-if="continuing && (!loading || books.length)" class="continue-card">
       <div class="continue-card-content">
         <span class="eyebrow">最近阅读</span>
-        <h2>{{ continuing.title }}</h2>
+        <h2><a :href="`#/book/${id(continuing.id)}`">{{ continuing.title }}</a></h2>
         <p class="continue-chapter-info">
           <span class="continue-author">{{ cleanAuthor(continuing.author) }}</span>
           <span class="dot">·</span>
-          <span class="continue-chapter-title">{{ continuingChapterTitle || '当前章节' }}</span>
+          <span class="continue-chapter-title">{{ continuing.progress?.chapterTitle || '当前章节' }}</span>
           <span class="dot">·</span>
-          <span class="continue-progress-val">已读 {{ Math.round((continuing.progress?.position || 0) * 100) }}%</span>
+          <span class="continue-progress-val">{{ progressInfo(continuing).label }}</span>
         </p>
         <div class="continue-progress-bar-wrap">
           <div
             class="continue-progress-bar-fill"
-            :style="{ width: `${Math.round((continuing.progress?.position || 0) * 100)}%` }"
-            :title="`本章进度：${Math.round((continuing.progress?.position || 0) * 100)}%`"
+            :style="{ width: `${progressInfo(continuing).percent}%` }"
+            :title="progressInfo(continuing).label"
           ></div>
         </div>
         <div class="continue-action-row">
@@ -412,8 +427,12 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- 加载骨架屏 -->
-    <!-- 加载骨架屏：仅在无任何缓存书籍且首次加载时展示 -->
+    <div v-if="managing" class="shelf-tools selection-bar">
+      <strong>已选 {{ selected.size }} 本</strong>
+      <button class="button secondary small" :disabled="removing" @click="selectPage">{{ pagedBooks.every(b => selected.has(b.id)) ? '取消本页' : '全选本页' }}</button>
+      <button class="button secondary small" :disabled="removing || !selected.size" @click="removeBooks(books.filter(b => selected.has(b.id)))"><Trash2 :size="15" />移除</button>
+      <button class="text-button" :disabled="removing" @click="finishManaging">取消</button>
+    </div>
     <div v-if="loading && !books.length" class="book-grid" aria-label="正在加载书架" aria-busy="true">
       <div v-for="n in 6" :key="n" class="skeleton-book">
         <div class="skeleton"></div>
@@ -422,7 +441,7 @@ onMounted(() => {
     </div>
 
     <!-- 空书架 -->
-    <section v-else-if="!books.length && !loading && !error" class="empty shelf-empty">
+    <section v-else-if="!books.length && loaded" class="empty shelf-empty">
       <span class="round-icon"><Library :size="32" /></span>
       <h2>暂无书籍</h2>
       <div class="actions">
@@ -432,7 +451,7 @@ onMounted(() => {
     </section>
 
     <!-- 筛选无匹配结果：联动搜索引导 -->
-    <section v-else-if="!filtered.length && !error" class="empty filter-empty">
+    <section v-else-if="!filtered.length && loaded" class="empty filter-empty">
       <Search :size="32" />
       <h2>未找到“{{ query }}”</h2>
       <div class="actions">
@@ -444,126 +463,45 @@ onMounted(() => {
     </section>
 
     <!-- 书籍列表展示区 -->
-    <template v-else>
-      <!-- 网格视图 -->
-      <div v-if="viewMode === 'grid'" class="book-grid">
-        <article
-          v-for="(book, index) in pagedBooks"
-          :key="book.id"
-          class="book-card"
-          role="link"
-          tabindex="0"
-          @click="openBookDetail(book.id)"
-          @keydown.enter.self="openBookDetail(book.id)"
+    <template v-else-if="filtered.length">
+      <div :class="viewMode === 'grid' ? 'book-grid' : 'book-list'">
+        <article v-for="(book, index) in pagedBooks" :key="book.id"
+          :class="['shelf-item', viewMode === 'grid' ? 'book-card' : 'book-list-item', { chosen: selected.has(book.id) }]"
+          @pointerdown="startHold($event, book)" @pointermove="moveHold"
+          @contextmenu="(hold !== undefined || managing) && $event.preventDefault()"
+          @pointerup="cancelHold" @pointercancel="cancelHold" @pointerleave="cancelHold"
+          @click.capture="cardClick($event, book)"
         >
-          <BookCover :title="book.title" :kind="book.kind" :index="index" />
-
-          <!-- 删除按钮 -->
-          <button
-            type="button"
-            class="book-remove-btn"
-            :disabled="removingId === book.id"
-            :aria-label="`从书架移除 ${book.title}`"
-            title="从书架移除"
-            @click.stop.prevent="removeBook(book)"
-          >
-            <LoaderCircle v-if="removingId === book.id" class="spin" :size="14" />
-            <Trash2 v-else :size="14" />
-          </button>
-
+          <a class="shelf-cover" :href="managing ? undefined : `#/read/${id(book.id)}`" :aria-label="`${book.progress ? '继续阅读' : '立即阅读'} ${book.title}`">
+            <BookCover :title="book.title" :kind="book.kind" :index="index" />
+          </a>
           <div class="book-meta">
-            <!-- 来源标签：同名书显式高亮区分 -->
-            <div class="book-source-tag-row">
-              <span
-                :class="['book-source-tag', { 'duplicate-source': isDuplicateTitle(book.title) }]"
-                :title="isDuplicateTitle(book.title) ? '' : ''"
-              >
-                {{ book.sourceName || (book.kind !== 'online' ? '本地导入' : '网络书源') }}
-              </span>
-            </div>
-
-            <h3 :title="book.title">{{ book.title }}</h3>
-            <p class="book-author" :title="cleanAuthor(book.author)">{{ cleanAuthor(book.author) }}</p>
-
-            <div class="book-status">
-              <span>
-                {{ book.progress ? '阅读中' : '未读' }}
-                <template v-if="book.progress"> · {{ Math.round(book.progress.position * 100) }}%</template>
-              </span>
-              <span>{{ book.chapterCount }} 章</span>
-            </div>
-
-            <div class="progress-track" v-if="book.progress">
-              <span :style="{ width: `${book.progress.position * 100}%` }"></span>
-            </div>
-
-            <!-- 操作按钮：继续阅读不换行，目录详情次级点击 -->
-            <div class="book-card-quick-actions">
-              <button
-                type="button"
-                class="book-quick-read-btn"
-                @click.stop.prevent="openReaderDirect(book.id)"
-              >
-                <BookOpen :size="13" />
-                <span>{{ book.progress ? '继续阅读' : '立即阅读' }}</span>
-              </button>
-              <span class="book-quick-detail-hint">详情</span>
-            </div>
+            <h3 :title="book.title"><a :href="managing ? undefined : `#/book/${id(book.id)}`">{{ book.title }}</a></h3>
+            <p class="book-author">{{ cleanAuthor(book.author) }} · {{ book.chapterCount }} 章</p>
+            <span :class="['book-source-tag', { 'duplicate-source': duplicates.has(book.title.trim()) }]">{{ book.sourceName || (book.kind === 'online' ? '网络书源' : '本地导入') }}</span>
+            <p v-if="book.progress?.chapterTitle" :title="book.progress.chapterTitle">{{ book.progress.chapterTitle }}</p>
+            <div class="shelf-progress">{{ progressInfo(book).label }}</div>
+            <div v-if="book.progress" class="progress-track"><span :style="{ width: `${progressInfo(book).percent}%` }"></span></div>
+          </div>
+          <div class="shelf-menu" @keydown.esc="menu = ''">
+            <button v-if="managing" class="icon-button" :aria-pressed="selected.has(book.id)" :aria-label="`选择 ${book.title}`" :disabled="removing">
+              <CheckCircle2 v-if="selected.has(book.id)" :size="20" /><Circle v-else :size="20" />
+            </button>
+            <template v-else>
+              <button class="icon-button" :aria-label="`更多操作 ${book.title}`" :aria-expanded="menu === book.id" @click="menu = menu === book.id ? '' : book.id"><Ellipsis :size="20" /></button>
+              <div v-if="menu === book.id" class="shelf-options">
+                <a :href="`#/read/${id(book.id)}`">{{ book.progress ? '继续阅读' : '立即阅读' }}</a>
+                <a :href="`#/book/${id(book.id)}`">书籍详情与目录</a>
+                <button @click="menu = ''; managing = true; toggle(book)">批量管理</button>
+                <button :disabled="removing" @click="removeBooks([book])">从书架移除</button>
+              </div>
+            </template>
           </div>
         </article>
       </div>
 
-      <!-- 紧凑列表视图（更适合书多时的快速扫读） -->
-      <div v-else class="book-list">
-        <div
-          v-for="book in pagedBooks"
-          :key="book.id"
-          class="book-list-item"
-        >
-          <div class="book-list-main" @click="openReaderDirect(book.id)">
-            <div class="book-list-titles">
-              <h3 :title="book.title">{{ book.title }}</h3>
-              <div class="book-list-sub">
-                <span class="book-author">{{ cleanAuthor(book.author) }}</span>
-                <span class="dot">·</span>
-                <span :class="['book-source-tag', { 'duplicate-source': isDuplicateTitle(book.title) }]">
-                  {{ book.sourceName || (book.kind !== 'online' ? '本地导入' : '网络书源') }}
-                </span>
-                <span class="dot">·</span>
-                <span class="book-chapters">{{ book.chapterCount }} 章</span>
-              </div>
-            </div>
-            <div class="book-list-progress">
-              <span v-if="book.progress">已读 {{ Math.round(book.progress.position * 100) }}%</span>
-              <span v-else class="muted">未读</span>
-            </div>
-          </div>
-          <div class="book-list-actions">
-            <button
-              type="button"
-              class="button primary small"
-              @click="openReaderDirect(book.id)"
-            >
-              <BookOpen :size="14" />
-              <span>{{ book.progress ? '继续' : '阅读' }}</span>
-            </button>
-            <a class="button secondary small" :href="`#/book/${id(book.id)}`">目录</a>
-            <button
-              type="button"
-              class="icon-button danger-icon small"
-              :disabled="removingId === book.id"
-              @click="removeBook(book)"
-              title="从书架移除"
-            >
-              <LoaderCircle v-if="removingId === book.id" class="spin" :size="14" />
-              <Trash2 v-else :size="14" />
-            </button>
-          </div>
-        </div>
-      </div>
-
       <!-- 书架分页栏 -->
-      <div class="pagination-bar" v-if="filtered.length > pageSize">
+      <div class="pagination-bar" v-if="filtered.length > 5">
         <div class="pagination-info">
           <span>第 {{ page }} / {{ totalPages }} 页 (共 {{ filtered.length }} 本)</span>
           <select v-model="pageSize" @change="page = 1" aria-label="每页显示本数" class="page-size-select">
@@ -598,3 +536,28 @@ onMounted(() => {
     </template>
   </template>
 </template>
+
+<style scoped>
+.shelf-tools { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+.selection-bar { position: sticky; top: 64px; z-index: 6; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 13px; }
+.shelf-item { position: relative; min-width: 0; overflow: visible; cursor: default; user-select: none; -webkit-touch-callout: none; }
+.shelf-item.chosen { outline: 2px solid var(--primary, #258478); border-radius: 12px; }
+.shelf-cover { display: block; -webkit-touch-callout: none; }
+.shelf-item.book-list-item { flex-direction: row; align-items: center; padding: 12px 48px 12px 12px; gap: 12px; }
+.book-list-item .shelf-cover { flex: 0 0 72px; }
+.book-list-item :deep(.book-cover) { width: 72px; height: 104px; min-height: 0; padding: 7px; }
+.book-list-item :deep(.cover-title) { font-size: 12px; }
+.book-list-item :deep(.cover-kind-tag) { display: none; }
+.shelf-item .book-meta { flex: 1; min-width: 0; }
+.book-meta h3 a:hover { text-decoration: underline; }
+.book-meta p, .book-source-tag { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.book-source-tag { width: fit-content; }
+.shelf-progress { font-size: 12px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.shelf-menu { position: absolute; right: 6px; top: 6px; z-index: 2; }
+.shelf-menu .icon-button { background: var(--surface); width: 36px; height: 36px; border-radius: 50%; }
+.shelf-menu:has(.shelf-options) { z-index: 5; }
+.shelf-options { position: absolute; right: 0; top: 100%; display: grid; width: 132px; padding: 4px; background: var(--surface); box-shadow: 0 6px 22px #0002; border: 1px solid var(--line); border-radius: 12px; }
+.shelf-options > * { padding: 11px 8px; font-size: 13px; background: transparent; border: none; text-align: left; color: inherit; }
+.shelf-options > *:hover { background: var(--line); }
+.shelf-options button:last-child { color: var(--danger, #b94539); }
+</style>

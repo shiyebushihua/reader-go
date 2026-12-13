@@ -1,0 +1,418 @@
+/* ==========================================================================
+   Visual Hierarchy & Layout Polish (Round 6 Screenshot Critique Fixes)
+   ========================================================================== */
+
+/* 1. Compact Continue Reading Card on Desktop (no 65% empty right void) */
+.continue-card {
+  padding: 20px 24px;
+}
+
+.continue-card-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto;
+  column-gap: 24px;
+  row-gap: 6px;
+  align-items: center;
+}
+
+.continue-card-content .eyebrow {
+  grid-column: 1;
+  margin: 0;
+}
+
+.continue-card-content h2 {
+  grid-column: 1;
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.3;
+}
+
+.continue-card-content .continue-chapter-info {
+  grid-column: 1;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.continue-card-content .continue-progress-bar-wrap {
+  grid-column: 1;
+  max-width: 360px;
+  margin-top: 4px;
+}
+
+.continue-card-content .continue-action-row {
+  grid-column: 2;
+  grid-row: 1 / 5;
+  margin-top: 0;
+  justify-content: flex-end;
+}
+
+/* 2. Book Source Tag Pill (clean separation from book title) */
+.book-source-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--surface-hover);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.book-source-tag.duplicate-source {
+  background: var(--accent-light);
+  border-color: rgba(37, 99, 235, 0.25);
+  color: var(--accent);
+}
+
+/* 3. Book Detail Cover Title (prevent clipping "sample-novel" to "sam") & Chapter Grid Card */
+.book-detail .book-cover {
+  padding: 12px;
+}
+
+.book-detail .book-cover .cover-title {
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  -webkit-line-clamp: 3;
+}
+
+.book-detail .cache-status-bar {
+  width: fit-content;
+  min-width: 180px;
+  padding: 8px 14px;
+}
+
+.chapter-grid {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 12px;
+  gap: 6px 16px;
+}
+
+.chapter-grid > a {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.chapter-grid > a:hover {
+  background: var(--surface-hover);
+  color: var(--accent);
+}
+
+/* 4. Reader Header Uniform Export Icon & Bottom Clearance (prevent footer overlap) */
+.reader-header-icon-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-full);
+  color: var(--ink);
+  text-decoration: none;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.reader-header-icon-link:hover {
+  background: var(--surface-hover);
+  color: var(--accent);
+}
+
+.reading-scroll.mode-scroll .reading-paper {
+  padding-bottom: 160px;
+}
+
+/* 5. Refined Password Eye Toggle */
+.input-toggle-btn {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+@media (max-width: 768px) {
+  .continue-card-content {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 8px;
+  }
+  .continue-card-content .continue-action-row {
+    grid-column: 1;
+    grid-row: auto;
+    justify-content: flex-start;
+    margin-top: 4px;
+  }
+  /* Compact 2-row mobile library toolbar (put view-mode-toggle inline cleanly) */
+  .library-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 8px;
+    align-items: center;
+  }
+  .library-toolbar .search-input {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .library-toolbar .tabs {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .library-toolbar select {
+    grid-column: 1;
+    grid-row: 3;
+    min-height: 40px;
+  }
+  .library-toolbar .view-mode-toggle {
+    grid-column: 2;
+    grid-row: 3;
+    margin-right: 0;
+  }
+  .library-toolbar > .toolbar-controls > .icon-button {
+    grid-column: 3;
+    grid-row: 3;
+  }
+}
+
+@media (max-width: 768px) {
+
+  .auth-form {
+    padding: 24px 20px;
+    border-radius: var(--radius-lg);
+  }
+  .book-grid {
+    gap: 12px;
+  }
+  .book-card .book-cover {
+    aspect-ratio: 3 / 3.6;
+    min-height: 128px;
+    max-height: 168px;
+    padding: 12px;
+  }
+  .book-card .book-cover .cover-title {
+    font-size: 14px;
+    line-height: 1.35;
+    -webkit-line-clamp: 3;
+    word-break: break-word;
+  }
+  .book-card .book-meta {
+    padding: 10px;
+    gap: 4px;
+  }
+  .reader-message {
+    margin: 56px 12px 0 !important;
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+}
+
+.continue-action-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.book-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.book-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-subtle);
+}
+
+.book-list-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.book-list-titles {
+  min-width: 0;
+  flex: 1;
+}
+
+.book-list-titles h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.book-list-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.book-list-progress {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.book-list-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 768px) {
+  .book-list-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 14px;
+  }
+  .book-list-main {
+    align-items: flex-start;
+  }
+  .book-list-actions {
+    justify-content: flex-end;
+  }
+}
+
+.view-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.view-mode-btn.active {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+.source-table-wrap {
+  margin-top: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  overflow: auto;
+}
+
+.source-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.source-table th {
+  background: var(--paper);
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 12px;
+  padding: 10px 14px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.source-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+.source-table tr:last-child td {
+  border-bottom: none;
+}
+
+.source-table tr.source-selected td {
+  background: rgba(15, 118, 110, 0.04);
+}
+
+.source-name-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.source-name-cell strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.source-url-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.source-url-text {
+  font-size: 12px;
+  color: var(--muted);
+  font-family: var(--font-mono, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 340px;
+}
+
+.source-actions-cell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.advanced-rules-toggle {
+  margin: 12px 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.rule-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding: 6px 12px;
+}
+
+.advanced-rules-box {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}

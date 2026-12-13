@@ -1,0 +1,180 @@
+/* ==========================================================================
+   UI-UX Pro Max Modern Design Overhaul & Visual Depth Elevation
+   ========================================================================== */
+
+/* Modern App Shell & Background Ambient Sheen */
+.app-layout {
+  position: relative;
+  background-color: var(--paper);
+  background-image:
+    radial-gradient(at 0% 0%, rgba(154, 72, 43, 0.035) 0px, transparent 50%),
+    radial-gradient(at 100% 100%, rgba(46, 102, 72, 0.025) 0px, transparent 50%);
+}
+
+/* Glassmorphic Sidebar Polish */
+.sidebar {
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.brand-badge-container {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 20px;
+}
+
+.app-version-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-weight: 600;
+  color: #c8d3c5;
+  cursor: pointer;
+  user-select: none;
+  transition: color var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
+}
+
+.app-version-tag:hover {
+  background: rgba(220, 195, 160, 0.2);
+  border-color: rgba(220, 195, 160, 0.45);
+  color: #fff8ee;
+  transform: scale(1.05);
+}
+
+.sidebar .app-version-tag {
+  background: var(--surface-hover);
+  border-color: var(--line-strong);
+  color: var(--muted);
+}
+
+.sidebar .app-version-tag:hover,
+.sidebar .app-version-tag:focus-visible {
+  background: var(--accent-light);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.app-version-tag:active {
+  transform: scale(0.96);
+}
+
+/* Book Cover Legado Realism (Spine, Paper Grain, Lighting) */
+.book-cover {
+  position: relative;
+  border-radius: 6px 18px 18px 6px;
+  box-shadow:
+    -4px 0 0 rgba(0, 0, 0, 0.16) inset,
+    0 1px 2px rgba(0, 0, 0, 0.06),
+    0 8px 24px rgba(25, 20, 15, 0.12),
+    0 16px 36px rgba(25, 20, 15, 0.06);
+}
+
+.book-cover::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, transparent 60%);
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+/* Modern Card Quick Actions on Shelf */
+.book-card-quick-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+
+.book-quick-read-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--accent-light);
+  border: 1px solid rgba(154, 72, 43, 0.18);
+  color: var(--accent);
+  cursor: pointer;
+  box-shadow: none;
+  transition: color var(--transition-fast), background var(--transition-fast), transform var(--transition-fast);
+}
+
+.book-quick-read-btn:hover {
+  background: var(--accent);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.book-quick-read-btn:active {
+  transform: translateY(0);
+}
+
+.book-quick-detail-hint {
+  font-size: 11px;
+  color: var(--muted-light);
+  font-weight: 500;
+}
+
+/* Polished Result Cards with Soft Border Shimmer */
+.result-card {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.result-card-tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.exact-match-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: linear-gradient(135deg, #2e6648, #3b825a);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  box-shadow: 0 2px 6px rgba(46, 102, 72, 0.25);
+}
+
+.result-card-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.result-card-action .button,
+.result-card-action button {
+  min-height: 40px;
+  padding: 8px 16px;
+  font-size: 13.5px;
+  border-radius: var(--radius-md);
+}

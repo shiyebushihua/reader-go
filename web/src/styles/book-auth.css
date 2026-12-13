@@ -1,0 +1,285 @@
+/* ==========================================================================
+   Book Detail View
+   ========================================================================== */
+
+/* Modern Compact Book Detail Layout (U04 Standard) */
+.book-detail {
+  display: flex;
+  gap: 24px;
+  padding: 24px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  margin-bottom: 24px;
+  align-items: flex-start;
+}
+
+.book-detail > .book-cover {
+  width: 110px;
+  min-width: 110px;
+  max-width: 110px;
+  height: auto;
+  aspect-ratio: 3 / 4;
+  min-height: 146px;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-card);
+  align-self: flex-start;
+}
+
+.book-detail-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.book-detail-info h1 {
+  margin: 6px 0 8px;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.book-intro-wrap {
+  margin: 12px 0 16px;
+}
+
+.book-intro {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.65;
+  white-space: pre-line;
+  margin: 0;
+}
+
+.book-intro.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.intro-toggle-btn {
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 4px 0 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.intro-toggle-btn:hover {
+  text-decoration: underline;
+}
+
+.book-secondary-tools {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.toc-section {
+  border-top: 1px solid var(--line);
+  padding-top: 36px;
+}
+
+.chapter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 24px;
+}
+
+.chapter-grid > a {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  font-size: 14px;
+  line-height: 1.5;
+  transition: color var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.chapter-grid > a:hover {
+  color: var(--accent);
+  background: var(--surface-hover);
+  border-color: var(--line);
+}
+
+.chapter-grid > a > span {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-light);
+  min-width: 28px;
+}
+
+.chapter-grid > a.selected {
+  color: var(--accent);
+  background: var(--accent-light);
+  font-weight: 600;
+  border-color: var(--accent);
+}
+
+/* ==========================================================================
+   Modern Auth & Intake Layout
+   ========================================================================== */
+
+.auth-layout {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.auth-story {
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(circle at 20% 20%, rgba(56, 112, 85, 0.35), transparent 55%), linear-gradient(160deg, #1b2420 0%, #111715 100%);
+  color: #f1ecdc;
+  padding: 56px clamp(36px, 6vw, 100px);
+  position: relative;
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.08);
+}
+
+.auth-story .brand {
+  color: #f8fafc;
+}
+
+.auth-story .brand small {
+  color: #cbd5e1;
+}
+
+.auth-highlights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+}
+
+.auth-highlights span {
+  padding: 6px 14px;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 13px;
+  color: #e2e8f0;
+}
+
+.auth-quote {
+  margin: auto 0;
+  padding: 64px 0 32px;
+}
+
+.auth-quote h1 {
+  font-size: clamp(40px, 4.6vw, 68px);
+  line-height: 1.45;
+  letter-spacing: 5px;
+  margin: 24px 0;
+}
+
+.auth-quote p {
+  color: #b9c0ad;
+  font-size: 16px;
+  line-height: 2.2;
+}
+
+.auth-form-wrap {
+  display: grid;
+  place-items: center;
+  padding: 64px 40px;
+}
+
+.auth-form {
+  width: 100%;
+  max-width: 420px;
+  display: grid;
+  min-width: 0;
+  gap: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  padding: 36px 32px;
+  box-shadow: var(--shadow-modal);
+}
+
+.auth-form-head h2 {
+  margin: 0 0 6px;
+  font-size: 24px;
+  color: var(--ink);
+}
+
+.auth-form-head p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.input-with-toggle {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.input-with-toggle input {
+  width: 100%;
+  padding-right: 44px;
+}
+
+.input-toggle-btn {
+  position: absolute;
+  right: 6px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.input-toggle-btn:hover {
+  color: var(--ink);
+  background: var(--surface-hover);
+}
+
+.auth-form h2 {
+  font-size: 36px;
+  margin-top: -8px;
+}
+
+.import-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 48px;
+  align-items: start;
+}
+
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 16px;
+  min-height: 330px;
+  justify-content: center;
+  border: 2px dashed var(--line-strong);
+  border-radius: var(--radius-xl);
+  margin-bottom: 24px;
+  padding: 36px 24px;
+  background: rgba(var(--surface-rgb), 0.5);
+  transition: border-color var(--transition-fast), background var(--transition-fast), transform var(--transition-fast);
+}
+
+.dropzone.dragging {
+  border-color: var(--accent);
+  background: var(--accent-light);
+  transform: scale(1.01);
+}

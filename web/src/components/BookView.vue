@@ -136,8 +136,9 @@ async function load() {
     chapters.value = c || []
     group.value = b.group || ''
     isOfflineReady.value = false
-    saveBook(b).catch(() => {})
-    saveChapters(b.id, chapters.value).catch(() => {})
+    void Promise.all([saveBook(b), saveChapters(b.id, chapters.value)]).catch(() => {
+      notice.value = '书籍可正常阅读，但本机缓存写入失败，请检查存储空间。'
+    })
   } catch (e) {
     if (cachedBook) {
       isOfflineReady.value = true
@@ -192,7 +193,7 @@ async function remove() {
   busy.value = true
   try {
     await api(path, 'DELETE')
-    await removeBookCache(props.bookId)
+    await removeBookCache(props.bookId).catch(() => console.warn('书籍已移除，但本机缓存清理未完成。'))
     location.hash = '/library'
   } catch (e) {
     error.value = message(e)

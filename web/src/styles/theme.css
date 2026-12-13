@@ -1,0 +1,229 @@
+/* ==========================================================================
+   ReaderGo · Modern Design System (UI-UX Pro Max Standard)
+   - Eliminates boxy layouts with organic curves, ambient depth & soft pill geometry
+   - 7 major-reader inspired eye-care themes (Parchment, Meadow Green, Cream, etc.)
+   - High-quality Chinese typography engine (LXGW WenKai, Noto Serif, System Sans)
+   - Dynamic, customizable transition animations & modern glassmorphic overlays
+   ========================================================================== */
+
+:root {
+  /* Typography Tokens */
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", STSong, "Georgia", serif;
+  --font-wenkai: "LXGW WenKai", "LXGW WenKai Screen", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-kaiti: "KaiTi", "STKaiti", "LXGW WenKai", "Songti SC", serif;
+  --font-fangsong: "FangSong", "STFangsong", "Songti SC", serif;
+  font-family: var(--font-sans);
+
+  /* Geometry & Curves (UI-UX Pro Max Anti-Boxiness Standard) */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --radius-full: 9999px;
+
+  /* Ambient Soft Elevation & Shadows */
+  --shadow-subtle: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow-card: 0 1px 3px 0 rgba(0, 0, 0, 0.08), 0 1px 2px -1px rgba(0, 0, 0, 0.08);
+  --shadow-float: 0 4px 6px -1px rgba(0, 0, 0, 0.08), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
+  --shadow-modal: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
+  --shadow-glow: none;
+
+  /* Modern Neutral Shell Theme (U01 Standard: Clean, Modern, Non-Yellow) */
+  --paper: #f8fafc;
+  --surface: #ffffff;
+  --surface-rgb: 255, 255, 255;
+  --surface-hover: #f1f5f9;
+  --surface-active: #e2e8f0;
+  --ink: #0f172a;
+  --muted: #475569;
+  --muted-light: #64748b;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-light: #eff6ff;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+  --success: #16a34a;
+  --success-bg: #f0fdf4;
+  --warning: #d97706;
+  --warning-bg: #fffbeb;
+  --danger: #dc2626;
+  --danger-bg: #fef2f2;
+
+  /* Semantic Aliases for Compatibility */
+  --bg-surface: var(--surface);
+  --bg-card: var(--surface);
+  --border-soft: var(--line);
+  --text-muted: var(--muted);
+  --text-secondary: var(--muted);
+  --text-primary: var(--ink);
+  --text-color: var(--ink);
+  --text: var(--ink);
+  --fg: var(--ink);
+  --bg-color: var(--paper);
+  --shadow-sm: var(--shadow-subtle);
+  --shadow-xl: var(--shadow-modal);
+  --accent-subtle: var(--accent-light);
+
+  /* Motion Timing Tokens (User-Adjustable Engine) */
+  --reader-duration: 240ms;
+  --reader-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --transition-fast: 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --transition-normal: var(--reader-duration) var(--reader-ease);
+  --transition-smooth: 360ms cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Rendering Quality */
+  color: var(--ink);
+  background: var(--paper);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Modern Thin Elegant Scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: var(--radius-full);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}
+
+/* ==========================================================================
+   Major Reader Inspired Color Systems (7 Exquisite Eye-Care Themes)
+   ========================================================================== */
+
+/* 1. Warm Parchment (多看/掌阅经典羊皮纸) */
+.theme-sepia, .theme-parchment {
+  --paper: #f4edd9;
+  --surface: #faf5e8;
+  --surface-rgb: 250, 245, 232;
+  --surface-hover: #eee5cf;
+  --surface-active: #e4d8bd;
+  --ink: #332b21;
+  --muted: #746b5d;
+  --accent: #98482c;
+  --accent-hover: #7e361d;
+  --accent-light: #f6e9e1;
+  --line: rgba(65, 50, 30, 0.1);
+  --line-strong: rgba(65, 50, 30, 0.18);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+/* 2. Eye-care Meadow (微信读书经典豆沙绿) */
+.theme-green, .theme-meadow {
+  --paper: #e7efe5;
+  --surface: #eef5ed;
+  --surface-rgb: 238, 245, 237;
+  --surface-hover: #dde7da;
+  --surface-active: #cfdcce;
+  --ink: #1f3022;
+  --muted: #576d5b;
+  --accent: #2e6b43;
+  --accent-hover: #225333;
+  --accent-light: #d8eadc;
+  --line: rgba(30, 60, 35, 0.1);
+  --line-strong: rgba(30, 60, 35, 0.18);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+/* 3. Soft Ivory Cream (网易蜗牛经典秋水米白) */
+.theme-cream {
+  --paper: #f7f4ee;
+  --surface: #fdfcf9;
+  --surface-rgb: 253, 252, 249;
+  --surface-hover: #f0ece3;
+  --surface-active: #e6e0d3;
+  --ink: #2b2723;
+  --muted: #716960;
+  --accent: #9e5539;
+  --accent-hover: #834127;
+  --accent-light: #faece5;
+  --line: rgba(50, 40, 30, 0.08);
+  --line-strong: rgba(50, 40, 30, 0.15);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+/* 4. Modern Minimalist Light (现代极简日光白) */
+.theme-light {
+  --paper: #f8f9fa;
+  --surface: #ffffff;
+  --surface-rgb: 255, 255, 255;
+  --surface-hover: #f1f3f5;
+  --surface-active: #e9ecef;
+  --ink: #1f2429;
+  --muted: #5e6875;
+  --accent: #2762b8;
+  --accent-hover: #1c4d94;
+  --accent-light: #e8f0fe;
+  --line: rgba(0, 0, 0, 0.07);
+  --line-strong: rgba(0, 0, 0, 0.14);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+/* 5. Twilight Slate (掌阅夜色暮霭灰蓝) */
+.theme-twilight {
+  --paper: #222933;
+  --surface: #2b3340;
+  --surface-rgb: 43, 51, 64;
+  --surface-hover: #353f4e;
+  --surface-active: #404c5e;
+  --ink: #d8dfe8;
+  --muted: #8b99ab;
+  --accent: #629ae0;
+  --accent-hover: #7ab0f5;
+  --accent-light: #2c3c52;
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.16);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+/* 6. OLED Pure Midnight (纯粹深邃黑，高省电不刺眼) */
+.theme-dark, .theme-midnight {
+  --paper: #121316;
+  --surface: #1a1c21;
+  --surface-rgb: 26, 28, 33;
+  --surface-hover: #24272e;
+  --surface-active: #2f333c;
+  --ink: #cfd4dc;
+  --muted: #7d8594;
+  --accent: #df8860;
+  --accent-hover: #eaa07d;
+  --accent-light: #382924;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.15);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+/* 7. Vintage Coffee (复古旧书羊皮卷) */
+.theme-vintage {
+  --paper: #ebdcc3;
+  --surface: #f3e6d1;
+  --surface-rgb: 243, 230, 209;
+  --surface-hover: #e6d6bd;
+  --surface-active: #dbcab0;
+  --ink: #3b2c1d;
+  --muted: #735f4c;
+  --accent: #8b4425;
+  --accent-hover: #713217;
+  --accent-light: #fae8d8;
+  --line: rgba(60, 40, 20, 0.12);
+  --line-strong: rgba(60, 40, 20, 0.2);
+  background: var(--paper);
+  color: var(--ink);
+}

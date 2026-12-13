@@ -2,7 +2,13 @@
 
 [English](README.md) | 简体中文
 
-基于 Go + Vue 3 + TypeScript 开发的现代自托管在线阅读服务，当前稳定版本 **v0.0.31**。Docker 从源码多阶段构建前端并嵌入单一 Go 二进制程序中，运行时无任何 JVM 或 Node.js 运行时依赖，开箱即用，轻量高效。
+基于 Go + Vue 3 + TypeScript 开发的现代自托管在线阅读服务，当前开发版本 **v0.0.37**。Docker 从源码多阶段构建前端并嵌入单一 Go 二进制程序中，运行时无任何 JVM 或 Node.js 运行时依赖，开箱即用，轻量高效。
+
+### 本地验收（Windows）
+
+使用 Go 1.24、Node.js 20.19+，在项目根目录运行 `./build.ps1`，执行前端测试、类型检查、生产构建、Go vet 和 Go 测试，并生成 `dist/reader.exe`。随后进入 `web`，运行 `npx playwright install chromium` 和 `npm run test:e2e`。已安装 Chrome 时可用 `$env:READER_BROWSER='chrome'` 代替下载 Chromium。每个用例自动启动独立的本地服务，使用随机端口、临时 SQLite 和测试 TXT，结束后清理。
+
+离线阅读适用于已打开的应用及已缓存的章节，不支持断网冷启动。待同步进度保存在当前浏览器，清理正文缓存不会删除它；清除站点数据前请先联网完成同步。全书进度按章节等权估算。
 
 ---
 

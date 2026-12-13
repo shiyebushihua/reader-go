@@ -1,0 +1,184 @@
+/* ==========================================================================
+   10. TTS Audio Player Capsule & Reading Highlighting
+   ========================================================================== */
+.reader-tts-capsule {
+  position: absolute;
+  bottom: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 8px 16px;
+  background: rgba(30, 24, 20, 0.94);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-full);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+  color: #f5efe6;
+  font-size: 13px;
+  animation: ttsSlideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes ttsSlideUp {
+  from { transform: translateX(-50%) translateY(12px); opacity: 0; }
+  to { transform: translateX(-50%) translateY(0); opacity: 1; }
+}
+
+.tts-capsule-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--accent);
+}
+
+.tts-capsule-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tts-capsule-controls .icon-button {
+  color: #f5efe6;
+  border-radius: 50%;
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tts-play-btn {
+  background: var(--accent) !important;
+  color: #fff !important;
+}
+
+.tts-speed-selector {
+  display: flex;
+  gap: 3px;
+  margin: 0 4px;
+}
+
+.tts-rate-tag {
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: #ddd;
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.tts-rate-tag.active {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.chapter-paragraph.tts-active-paragraph {
+  background: rgba(154, 72, 43, 0.18);
+  border-radius: 6px;
+  box-shadow: 0 0 0 4px rgba(154, 72, 43, 0.18);
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+/* ==========================================================================
+   11. Batch Cache Progress & Purification Rules UI
+   ========================================================================== */
+.cache-stat-box {
+  background: var(--surface);
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+}
+
+.progress-bar-track {
+  width: 100%;
+  height: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.progress-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent) 0%, #3e885b 100%);
+  border-radius: 4px;
+  transition: width 0.3s ease;
+}
+
+.settings-tab-bar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 8px;
+}
+
+.settings-tab-bar .tab-btn {
+  background: none;
+  border: none;
+  padding: 6px 12px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.settings-tab-bar .tab-btn.active {
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.purify-rule-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  margin-bottom: 8px;
+}
+
+/* ==========================================================================
+   Source Management Modern Table & Advanced Rules Accordion (U08 Standard)
+   ========================================================================== */
+
+.view-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  justify-self: start;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+  gap: 2px;
+  margin-right: 8px;
+}
+
+.current-source-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 2px 10px;
+  border-radius: var(--radius-full);
+  background: var(--accent-light);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.change-source-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 20px 0;
+  font-size: 12px;
+}

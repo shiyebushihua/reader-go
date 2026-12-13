@@ -6,11 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"readergo/internal/engine"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,6 +36,7 @@ func (s *Server) source(ctx context.Context, uid, id string, enabled bool) (Sour
 	}
 	return v, e
 }
+
 func (s *Server) sources(w http.ResponseWriter, r *http.Request) error {
 	uid := current(r).ID
 	conds := []string{"user_id=?"}
@@ -160,6 +158,7 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request) error {
 	respond(w, list)
 	return nil
 }
+
 func (s *Server) sourceGroups(w http.ResponseWriter, r *http.Request) error {
 	rows, err := s.db.QueryContext(r.Context(), "SELECT DISTINCT group_name FROM sources WHERE user_id=? AND group_name IS NOT NULL AND group_name!='' ORDER BY group_name", current(r).ID)
 	if err != nil {
@@ -176,6 +175,7 @@ func (s *Server) sourceGroups(w http.ResponseWriter, r *http.Request) error {
 	respond(w, groups)
 	return nil
 }
+
 func (s *Server) batchSources(w http.ResponseWriter, r *http.Request) error {
 	uid := current(r).ID
 	var body struct {
@@ -250,156 +250,7 @@ func (s *Server) batchSources(w http.ResponseWriter, r *http.Request) error {
 	respond(w, map[string]any{"affected": affected})
 	return nil
 }
-func canonicalSourceURL(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
-	}
-	if !strings.HasPrefix(raw, "http://") && !strings.HasPrefix(raw, "https://") {
-		if strings.Contains(raw, ".") && !strings.HasPrefix(raw, "#") && !strings.ContainsAny(raw, " \t\r\n") {
-			raw = "http://" + raw
-		}
-	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return raw
-	}
-	u.Scheme = strings.ToLower(u.Scheme)
-	u.Host = strings.ToLower(u.Host)
-	if u.Scheme == "http" && strings.HasSuffix(u.Host, ":80") {
-		u.Host = strings.TrimSuffix(u.Host, ":80")
-	} else if u.Scheme == "https" && strings.HasSuffix(u.Host, ":443") {
-		u.Host = strings.TrimSuffix(u.Host, ":443")
-	}
-	u.Fragment = ""
-	u.Path = strings.TrimRight(u.Path, "/")
-	return u.String()
-}
-func parseSource(raw json.RawMessage) (Source, error) {
-	var v struct {
-		Name    string `json:"bookSourceName"`
-		URL     string `json:"bookSourceUrl"`
-		Group   string `json:"bookSourceGroup"`
-		Enabled *bool  `json:"enabled"`
-	}
-	if e := json.Unmarshal(raw, &v); e != nil {
-		return Source{}, fail(400, "SOURCE_JSON", "书源必须是 JSON 对象")
-	}
-	v.Name = strings.TrimSpace(v.Name)
-	v.URL = canonicalSourceURL(v.URL)
-	v.Group = strings.TrimSpace(v.Group)
-	u, e := url.Parse(v.URL)
-	if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || v.Name == "" || len(v.Name) > 255 || len(v.Group) > 255 || len(v.URL) > 4096 {
-		return Source{}, fail(400, "SOURCE_FIELDS", "书源名称或 HTTP(S) 地址无效")
-	}
-	enabled := true
-	if v.Enabled != nil {
-		enabled = *v.Enabled
-	}
-	return Source{ID: id(), Name: v.Name, URL: v.URL, Group: v.Group, Enabled: enabled, Rule: raw}, nil
-}
-func (s *Server) importSources(w http.ResponseWriter, r *http.Request) error {
-	var body struct {
-		Sources   json.RawMessage
-		Overwrite bool
-	}
-	if e := decode(w, r, &body); e != nil {
-		return e
-	}
-	raw := strings.TrimSpace(string(body.Sources))
-	var entries []json.RawMessage
-	if strings.HasPrefix(raw, "[") {
-		if e := json.Unmarshal(body.Sources, &entries); e != nil {
-			return fail(400, "SOURCE_JSON", "无效书源数组")
-		}
-	} else {
-		entries = []json.RawMessage{body.Sources}
-	}
-	if len(entries) == 0 || len(entries) > 10000 {
-		return fail(400, "SOURCE_LIMIT", "单次导入 1–10000 个书源")
-	}
 
-	type dedupItem struct {
-		source Source
-		order  int
-	}
-	dedupMap := make(map[string]dedupItem)
-	skippedInBatch := 0
-
-	for i, entry := range entries {
-		v, e := parseSource(entry)
-		if e != nil {
-			skippedInBatch++
-			continue
-		}
-		key := digest(v.URL)
-		if _, exists := dedupMap[key]; exists {
-			if !body.Overwrite {
-				skippedInBatch++
-				continue
-			}
-		}
-		dedupMap[key] = dedupItem{source: v, order: i}
-	}
-
-	if len(dedupMap) == 0 {
-		return fail(400, "SOURCE_NONE_VALID", "未发现有效的合法书源（书源名称与合法HTTP/HTTPS地址为必填项）")
-	}
-
-	items := make([]dedupItem, 0, len(dedupMap))
-	for _, item := range dedupMap {
-		items = append(items, item)
-	}
-	sort.Slice(items, func(i, j int) bool { return items[i].order < items[j].order })
-
-	parsed := make([]Source, 0, len(items))
-	for _, it := range items {
-		parsed = append(parsed, it.source)
-	}
-
-	uid := current(r).ID
-	tx, e := s.db.BeginTx(r.Context(), nil)
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
-	imported, updated, skipped := 0, 0, skippedInBatch
-	for _, v := range parsed {
-		var existing string
-		sourceKey := digest(v.URL)
-		e = tx.QueryRowContext(r.Context(), "SELECT id FROM sources WHERE user_id=? AND source_key=?", uid, sourceKey).Scan(&existing)
-		if e == nil {
-			if !body.Overwrite {
-				skipped++
-				continue
-			}
-			_, e = tx.ExecContext(r.Context(), "UPDATE sources SET name=?,url=?,group_name=?,enabled=?,rule=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?", v.Name, v.URL, v.Group, v.Enabled, string(v.Rule), existing, uid)
-			if e != nil {
-				return e
-			}
-			updated++
-		} else if errors.Is(e, sql.ErrNoRows) {
-			_, e = tx.ExecContext(r.Context(), "INSERT INTO sources(id,user_id,source_key,name,url,group_name,enabled,rule) VALUES(?,?,?,?,?,?,?,?)", v.ID, uid, sourceKey, v.Name, v.URL, v.Group, v.Enabled, string(v.Rule))
-			if e != nil {
-				return e
-			}
-			imported++
-		} else {
-			return e
-		}
-	}
-	if e = tx.Commit(); e != nil {
-		return e
-	}
-	s.audit(r, "sources.import", fmt.Sprintf("imported=%d, updated=%d, skipped=%d", imported, updated, skipped))
-	respond(w, map[string]int{
-		"imported": imported,
-		"updated":  updated,
-		"skipped":  skipped,
-		"total":    len(entries),
-	})
-	return nil
-}
 func (s *Server) updateSource(w http.ResponseWriter, r *http.Request) error {
 	uid := current(r).ID
 	old, e := s.source(r.Context(), uid, r.PathValue("id"), false)
@@ -453,6 +304,7 @@ func (s *Server) updateSource(w http.ResponseWriter, r *http.Request) error {
 	respond(w, old)
 	return nil
 }
+
 func (s *Server) deleteSource(w http.ResponseWriter, r *http.Request) error {
 	res, e := s.db.ExecContext(r.Context(), "DELETE FROM sources WHERE id=? AND user_id=?", r.PathValue("id"), current(r).ID)
 	if e != nil {
@@ -466,6 +318,7 @@ func (s *Server) deleteSource(w http.ResponseWriter, r *http.Request) error {
 	respond(w, map[string]bool{"ok": true})
 	return nil
 }
+
 func (s *Server) remoteSource(w http.ResponseWriter, r *http.Request) error {
 	var v struct{ URL string }
 	if e := decode(w, r, &v); e != nil {
@@ -478,6 +331,7 @@ func (s *Server) remoteSource(w http.ResponseWriter, r *http.Request) error {
 	respond(w, raw)
 	return nil
 }
+
 func (s *Server) checkSource(w http.ResponseWriter, r *http.Request) error {
 	v, e := s.source(r.Context(), current(r).ID, r.PathValue("id"), false)
 	if e != nil {
@@ -497,342 +351,7 @@ func (s *Server) checkSource(w http.ResponseWriter, r *http.Request) error {
 	respond(w, results)
 	return nil
 }
-func normalizeMatchText(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	replacer := strings.NewReplacer(
-		"《", "", "》", "", "「", "", "」", "", "『", "", "』", "",
-		"（", "", "）", "", "(", "", ")", "", "【", "", "】", "",
-		"[", "", "]", "", "：", "", ":", "", "·", "", " ", "", "\t", "",
-	)
-	return replacer.Replace(s)
-}
 
-func scoreSearchResult(res engine.Result, keyword string) int {
-	kw := normalizeMatchText(keyword)
-	if kw == "" {
-		return 0
-	}
-	title := normalizeMatchText(res.Title)
-	author := normalizeMatchText(res.Author)
-	if title == "" {
-		return 0
-	}
-	if title == kw {
-		return 100
-	}
-	if strings.HasPrefix(title, kw) {
-		return 85
-	}
-	if strings.Contains(title, kw) {
-		return 75
-	}
-	if author != "" && author == kw {
-		return 65
-	}
-	if author != "" && strings.Contains(author, kw) {
-		return 55
-	}
-	if len([]rune(title)) >= 2 && strings.Contains(kw, title) {
-		return 40
-	}
-	return 0
-}
-
-func filterAndRankResults(items []engine.Result, keyword string) []engine.Result {
-	type scored struct {
-		item  engine.Result
-		score int
-		tLen  int
-	}
-	matched := make([]scored, 0, len(items))
-	for _, it := range items {
-		sc := scoreSearchResult(it, keyword)
-		if sc > 0 {
-			matched = append(matched, scored{item: it, score: sc, tLen: len([]rune(strings.TrimSpace(it.Title)))})
-		}
-	}
-	sort.SliceStable(matched, func(i, j int) bool {
-		if matched[i].score != matched[j].score {
-			return matched[i].score > matched[j].score
-		}
-		return matched[i].tLen < matched[j].tLen
-	})
-	out := make([]engine.Result, 0, len(matched))
-	for _, m := range matched {
-		out = append(out, m.item)
-	}
-	return out
-}
-
-func (s *Server) resolveSearchSources(ctx context.Context, uid string, sourceIDs []string, maxLimit int) ([]Source, error) {
-	if maxLimit <= 0 || maxLimit > 1000 {
-		maxLimit = 1000
-	}
-	if len(sourceIDs) == 0 {
-		rows, err := s.db.QueryContext(ctx, "SELECT id,name,url,group_name,enabled,rule,updated_at FROM sources WHERE user_id=? AND enabled=TRUE ORDER BY name LIMIT ?", uid, maxLimit)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		list := []Source{}
-		for rows.Next() {
-			var v Source
-			if err := rows.Scan(&v.ID, &v.Name, &v.URL, &v.Group, &v.Enabled, &v.Rule, &v.UpdatedAt); err == nil {
-				list = append(list, v)
-			}
-		}
-		return list, nil
-	}
-	sources := []Source{}
-	seen := map[string]bool{}
-	for _, sid := range sourceIDs {
-		if seen[sid] {
-			continue
-		}
-		seen[sid] = true
-		v, e := s.source(ctx, uid, sid, true)
-		if e == nil {
-			sources = append(sources, v)
-			if len(sources) >= maxLimit {
-				break
-			}
-		}
-	}
-	return sources, nil
-}
-
-func (s *Server) searchBooks(w http.ResponseWriter, r *http.Request) error {
-	var body struct {
-		Keyword        string
-		SourceIDs      []string `json:"sourceIds"`
-		TimeoutSeconds int      `json:"timeoutSeconds"`
-	}
-	if e := decode(w, r, &body); e != nil {
-		return e
-	}
-	body.Keyword = strings.TrimSpace(body.Keyword)
-	if len(body.Keyword) == 0 || len(body.Keyword) > 200 || len(body.SourceIDs) > 1000 {
-		return fail(400, "SEARCH", "请输入有效搜索关键词")
-	}
-	select {
-	case s.search <- struct{}{}:
-		defer func() { <-s.search }()
-	default:
-		return fail(429, "BUSY", "搜索队列繁忙，请稍后再试")
-	}
-	perSourceTimeout := 120 * time.Second
-	if body.TimeoutSeconds > 0 && body.TimeoutSeconds <= 120 {
-		perSourceTimeout = time.Duration(body.TimeoutSeconds) * time.Second
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
-	defer cancel()
-	uid := current(r).ID
-	sources, err := s.resolveSearchSources(ctx, uid, body.SourceIDs, 1000)
-	if err != nil {
-		return err
-	}
-	results := []engine.Result{}
-	warnings := []map[string]string{}
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 8)
-	for _, src := range sources {
-		wg.Add(1)
-		go func(v Source) {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				mu.Lock()
-				warnings = append(warnings, map[string]string{"sourceId": v.ID, "message": "搜索已超时"})
-				mu.Unlock()
-				return
-			}
-			srcCtx, srcCancel := context.WithTimeout(ctx, perSourceTimeout)
-			items, e := s.engine.Search(srcCtx, engine.Source{ID: v.ID, Rule: v.Rule}, body.Keyword)
-			srcCancel()
-			mu.Lock()
-			defer mu.Unlock()
-			if e != nil {
-				warnings = append(warnings, map[string]string{"sourceId": v.ID, "message": "书源请求或解析失败"})
-				return
-			}
-			items = filterAndRankResults(items, body.Keyword)
-			if len(items) > 100 {
-				items = items[:100]
-				items = items[:100]
-			}
-			for i := range items {
-				if items[i].SourceName == "" {
-					items[i].SourceName = v.Name
-				}
-			}
-			results = append(results, items...)
-		}(src)
-	}
-	wg.Wait()
-	results = filterAndRankResults(results, body.Keyword)
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	return json.NewEncoder(w).Encode(map[string]any{"data": results, "meta": map[string]any{"warnings": warnings}})
-}
-func (s *Server) searchBooksStream(w http.ResponseWriter, r *http.Request) error {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		return s.searchBooks(w, r)
-	}
-	var body struct {
-		Keyword        string
-		SourceIDs      []string `json:"sourceIds"`
-		TimeoutSeconds int      `json:"timeoutSeconds"`
-	}
-	if e := decode(w, r, &body); e != nil {
-		return e
-	}
-	body.Keyword = strings.TrimSpace(body.Keyword)
-	if len(body.Keyword) == 0 || len(body.Keyword) > 200 || len(body.SourceIDs) > 1000 {
-		return fail(400, "SEARCH", "请输入有效搜索关键词")
-	}
-	select {
-	case s.search <- struct{}{}:
-		defer func() { <-s.search }()
-	default:
-		return fail(429, "BUSY", "搜索队列繁忙，请稍后再试")
-	}
-	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache, no-transform")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-
-	perSourceTimeout := 120 * time.Second
-	if body.TimeoutSeconds > 0 && body.TimeoutSeconds <= 120 {
-		perSourceTimeout = time.Duration(body.TimeoutSeconds) * time.Second
-	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
-	defer cancel()
-
-	uid := current(r).ID
-	sources, err := s.resolveSearchSources(ctx, uid, body.SourceIDs, 1000)
-	if err != nil {
-		return err
-	}
-	total := len(sources)
-	sourceNames := make([]string, 0, total)
-	for _, src := range sources {
-		sourceNames = append(sourceNames, src.Name)
-	}
-	sendSSE(w, flusher, "start", map[string]any{"total": total, "sources": sourceNames})
-
-	var mu sync.Mutex
-	var completedCount int
-	var totalFound int
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 24)
-
-	for _, src := range sources {
-		wg.Add(1)
-		go func(v Source) {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				mu.Lock()
-				completedCount++
-				sendSSE(w, flusher, "progress", map[string]any{
-					"sourceId":   v.ID,
-					"sourceName": v.Name,
-					"status":     "timeout",
-					"error":      "搜索已超时",
-					"results":    []engine.Result{},
-					"completed":  completedCount,
-					"total":      total,
-				})
-				mu.Unlock()
-				return
-			}
-
-			mu.Lock()
-			sendSSE(w, flusher, "progress", map[string]any{
-				"sourceId":   v.ID,
-				"sourceName": v.Name,
-				"status":     "searching",
-				"completed":  completedCount,
-				"total":      total,
-				"timestamp":  time.Now().UnixMilli(),
-			})
-			mu.Unlock()
-
-			srcCtx, srcCancel := context.WithTimeout(ctx, perSourceTimeout)
-			items, err := s.engine.Search(srcCtx, engine.Source{ID: v.ID, Rule: v.Rule}, body.Keyword)
-			srcCancel()
-
-			mu.Lock()
-			defer mu.Unlock()
-			completedCount++
-
-			if err != nil {
-				rawErr := err.Error()
-				errMsg := "请求失败：" + clip(rawErr, 100)
-				status := "error"
-				if errors.Is(err, context.DeadlineExceeded) || (srcCtx.Err() == context.DeadlineExceeded) {
-					errMsg = fmt.Sprintf("响应超时(>%ds)", int(perSourceTimeout.Seconds()))
-					status = "timeout"
-				} else if strings.Contains(rawErr, "status 403") || strings.Contains(rawErr, "status 429") {
-					errMsg = "目标站点拦截访问(" + clip(rawErr, 60) + ")"
-				} else if strings.Contains(rawErr, "no such host") || strings.Contains(rawErr, "connection refused") || strings.Contains(rawErr, "EOF") {
-					errMsg = "目标站点无法连接或已失效"
-				}
-				sendSSE(w, flusher, "progress", map[string]any{
-					"sourceId":   v.ID,
-					"sourceName": v.Name,
-					"status":     status,
-					"error":      errMsg,
-					"results":    []engine.Result{},
-					"completed":  completedCount,
-					"total":      total,
-					"timestamp":  time.Now().UnixMilli(),
-				})
-				return
-			}
-			items = filterAndRankResults(items, body.Keyword)
-			if len(items) > 100 {
-				items = items[:100]
-				items = items[:100]
-			}
-			for i := range items {
-				if items[i].SourceName == "" {
-					items[i].SourceName = v.Name
-				}
-			}
-			totalFound += len(items)
-			sendSSE(w, flusher, "progress", map[string]any{
-				"sourceId":   v.ID,
-				"sourceName": v.Name,
-				"status":     "success",
-				"count":      len(items),
-				"results":    items,
-				"completed":  completedCount,
-				"total":      total,
-				"timestamp":  time.Now().UnixMilli(),
-			})
-		}(src)
-	}
-
-	wg.Wait()
-	sendSSE(w, flusher, "done", map[string]any{
-		"total":      total,
-		"completed":  completedCount,
-		"totalFound": totalFound,
-	})
-	return nil
-}
-func sendSSE(w io.Writer, flusher http.Flusher, event string, data any) {
-	b, _ := json.Marshal(data)
-	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, string(b))
-	flusher.Flush()
-}
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) error {
 	v := map[string]any{"version": Version}
 	for _, table := range []string{"users", "books", "sources"} {
@@ -845,6 +364,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) error {
 	respond(w, v)
 	return nil
 }
+
 func (s *Server) deduplicateSources(w http.ResponseWriter, r *http.Request) error {
 	uid := current(r).ID
 	var body struct {
@@ -935,6 +455,7 @@ func (s *Server) deduplicateSources(w http.ResponseWriter, r *http.Request) erro
 	})
 	return nil
 }
+
 func (s *Server) probeSources(w http.ResponseWriter, r *http.Request) error {
 	uid := current(r).ID
 	var body struct {
@@ -1048,6 +569,7 @@ func (s *Server) probeSources(w http.ResponseWriter, r *http.Request) error {
 	})
 	return nil
 }
+
 func (s *Server) auditList(w http.ResponseWriter, r *http.Request) error {
 	pageStr := r.URL.Query().Get("page")
 	if pageStr != "" {

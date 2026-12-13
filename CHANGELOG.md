@@ -2,6 +2,14 @@
 
 All notable changes to the Reader Go project will be documented in this file.
 
+## [v0.0.37] - Unreleased
+
+- Persist offline chapter data after IndexedDB commits and retry pending reading positions on reconnect. Conflicts require a choice before overwriting cloud progress.
+- Restore text anchors across layout changes and prefetch up to two chapters according to network conditions.
+- Reuse shelf data across navigation, show chapter and estimated book progress, and add mobile navigation, batch actions and cache management.
+- Include chapter metadata in book responses, update SQLite reading timestamps and remove silent list truncation.
+- Add browser regression tests and run frontend tests and Go vet during builds.
+
 ## [v0.0.31] - 2026-12-06
 
 ### 📱 Mobile Reader Header Restoration

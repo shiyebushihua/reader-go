@@ -101,13 +101,19 @@ test('all existing Vue components compile, without unsafe HTML or unresolved pla
 })
 test('reader restores only after chapter is rendered and protects optimistic saves', async () => {
   const source=await readFile(new URL('../src/components/ReaderView.vue',import.meta.url),'utf8')
-  assert.match(source,/chapterLoading\.value=false;loading\.value=false;await restore\(ratio\)/)
+  assert.match(source,/chapterLoading\.value\s*=\s*false[\s\S]*?await restore\(ratio\)/)
   assert.match(source,/e\.status===409/)
   assert.match(source,/version:version\.value/)
   assert.match(source,/defineExpose\(\{canLeave\}\)/)
 })
+async function styles() {
+  const url = new URL('../src/style.css', import.meta.url)
+  const css = await readFile(url, 'utf8')
+  const files = [...css.matchAll(/@import ['"]([^'"]+)['"]/g)]
+  return (await Promise.all(files.map(([, path]) => readFile(new URL(path, url), 'utf8')))).join('\n')
+}
 test('responsive styles include focus and reduced motion, without global overflow clipping', async () => {
-  const css=await readFile(new URL('../src/style.css',import.meta.url),'utf8')
+  const css = await styles()
   assert.match(css,/:focus-visible/);assert.match(css,/prefers-reduced-motion:reduce/)
   assert.match(css,/@media\(max-width:480px\)/);assert.match(css,/minmax\(0,1fr\)/)
   assert.doesNotMatch(css,/transition:\s*all|overflow-x:\s*hidden/)
@@ -141,12 +147,12 @@ test('offline badges and cache operations are integrated without v-html or blank
   const readerView = await readFile(new URL('../src/components/ReaderView.vue', import.meta.url), 'utf8')
   assert.match(readerView, /离线已缓存/)
   assert.match(readerView, /getChapterContent/)
-  assert.match(readerView, /saveChapterContent/)
+  assert.match(await readFile(new URL('../src/composables/reader/useChapterWindow.ts', import.meta.url), 'utf8'), /saveChapterContent/)
   assert.match(readerView, /prefetchNextChapter/)
 })
 
 test('mobile authentication has a single column and readable non-zooming inputs', async () => {
-  const css = await readFile(new URL('../src/style.css', import.meta.url), 'utf8')
+  const css = await styles()
   const mobile = css.slice(css.indexOf('@media (max-width: 768px)'))
   assert.match(mobile, /\.auth-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/)
   assert.match(mobile, /\.auth-form input\s*\{[^}]*font-size:\s*16px/)
@@ -156,7 +162,7 @@ test('mobile authentication has a single column and readable non-zooming inputs'
 })
 
 test('slide columns use the viewport stride without vw width or column gaps', async () => {
-  const css = await readFile(new URL('../src/style.css', import.meta.url), 'utf8')
+  const css = await styles()
   const reader = await readFile(new URL('../src/components/ReaderView.vue', import.meta.url), 'utf8')
   assert.match(css, /\.reading-scroll\.mode-slide \.reading-paper\s*\{[^}]*column-count:\s*1;[^}]*column-gap:\s*0;/)
   assert.doesNotMatch(css, /column-width:\s*100vw/)
@@ -166,25 +172,25 @@ test('slide columns use the viewport stride without vw width or column gaps', as
 })
 
 test('mobile shelf keeps resume action and filters in compact rows', async () => {
-  const css = await readFile(new URL('../src/style.css', import.meta.url), 'utf8')
+  const css = await styles()
   const app = await readFile(new URL('../src/App.vue', import.meta.url), 'utf8')
   assert.match(css, /\.continue-card \.continue-action\s*\{[^}]*grid-column: 2;[^}]*grid-row: 1 \/ 4/)
   assert.match(css, /\.library-toolbar \.icon-button\s*\{[^}]*grid-column: 3;[^}]*grid-row: 2/)
   assert.match(css, /\.library-toolbar \.tabs\s*\{[^}]*overflow-x: auto/)
-  assert.match(app, /<details[^>]*class="mobile-account-menu"/)
-  assert.match(app, /<summary aria-label="账户菜单">/)
+  assert.match(app, /label: '我的'/)
+  assert.match(app, /href="#\/library\?cache=1"/)
 })
 
 test('shelf supports direct book removal with offline cache cleanup and preserves pagination', async () => {
   const library = await readFile(new URL('../src/components/LibraryView.vue', import.meta.url), 'utf8')
   assert.match(library, /const pageSize = ref\(5\)/)
   assert.match(library, /removeBookCache/)
-  assert.match(library, /book-remove-btn/)
-  assert.match(library, /@click\.stop\.prevent="removeBook\(book\)"/)
+  assert.match(library, /@click="removeBooks\(\[book\]\)"/)
+  assert.match(library, /await removeBookCache\(book.id\)/)
 })
 
 test('horizontal slide pagination prevents mid-page overlap and scroll step advances a full page', async () => {
-  const css = await readFile(new URL('../src/style.css', import.meta.url), 'utf8')
+  const css = await styles()
   const reader = await readFile(new URL('../src/components/ReaderView.vue', import.meta.url), 'utf8')
   assert.match(css, /\.reading-scroll\.mode-slide\s*\{[^}]*touch-action:\s*pan-y/)
   assert.match(reader, /slideAnimating/)
@@ -207,7 +213,7 @@ test('every user has access to personal book sources in main navigation and user
 
 test('search view uses result-centric relevance ranking, collapsible scope card, and mobile import layout', async () => {
   const searchView = await readFile(new URL('../src/components/SearchView.vue', import.meta.url), 'utf8')
-  const css = await readFile(new URL('../src/style.css', import.meta.url), 'utf8')
+  const css = await styles()
   assert.match(searchView, /search-input-box/)
   assert.match(searchView, /scope-collapse-card/)
   assert.match(searchView, /scoreResult/)
@@ -223,7 +229,7 @@ test('reader, book detail, search, and shelf support human-centric reading flow,
   const bookView = await readFile(new URL('../src/components/BookView.vue', import.meta.url), 'utf8')
   const searchView = await readFile(new URL('../src/components/SearchView.vue', import.meta.url), 'utf8')
   const libraryView = await readFile(new URL('../src/components/LibraryView.vue', import.meta.url), 'utf8')
-  const css = await readFile(new URL('../src/style.css', import.meta.url), 'utf8')
+  const css = await styles()
 
   assert.match(readerView, /scrollToActiveTocItem/)
   assert.match(readerView, /tocReversed/)
@@ -233,7 +239,7 @@ test('reader, book detail, search, and shelf support human-centric reading flow,
   assert.match(bookView, /scrollToCurrentChapter/)
   assert.match(bookView, /tocReversed/)
   assert.match(searchView, /readNow/)
-  assert.match(libraryView, /openReaderDirect/)
+  assert.match(libraryView, /#\/read\/\$\{id\(book.id\)\}/)
   assert.match(css, /\.mode-selector-grid/)
   assert.match(css, /\.toggle-option-card/)
 })
@@ -241,8 +247,8 @@ test('reader, book detail, search, and shelf support human-centric reading flow,
 test('search cache preserves state across navigation and resets on logout', async () => {
   const { createRenderer, defineComponent, h, KeepAlive, ref, nextTick, onUnmounted } = await import('@vue/runtime-core')
   const appSource = await readFile(new URL('../src/App.vue', import.meta.url), 'utf8')
-  assert.match(appSource, /<KeepAlive include="SearchView" :max="1">/)
-  assert.match(appSource, /<SearchView v-else-if="parts\[0\]==='search'"\/>/)
+  assert.match(appSource, /<KeepAlive include="SearchView,RankingView" :max="2">/)
+  assert.match(appSource, /<SearchView v-else-if="parts\[0\] === 'search'"/)
   const searchSource = await readFile(new URL('../src/components/SearchView.vue', import.meta.url), 'utf8')
   assert.match(searchSource, /onDeactivated\(\(\) => \{\s*window.removeEventListener\('keydown', handleKeydown\)/)
   assert.match(searchSource, /onUnmounted\(\(\) => \{[\s\S]*?abortCtrl.abort\(\)/)
@@ -270,7 +276,7 @@ test('search cache preserves state across navigation and resets on logout', asyn
   const Library = defineComponent({ name: 'LibraryView', setup: () => () => h('div', 'library') })
   const route = ref('search'), loggedIn = ref(true)
   const app = renderer.createApp({ setup: () => () => loggedIn.value
-    ? h(KeepAlive, { include: 'SearchView', max: 1 }, { default: () => h(route.value === 'search' ? Search : Library) })
+    ? h(KeepAlive, { include: 'SearchView,RankingView', max: 2 }, { default: () => h(route.value === 'search' ? Search : Library) })
     : h('div', 'login') })
   app.mount(node())
   const expected = { keyword: '测试小说', results: ['结果一', '结果二'], page: 2, selected: ['source-a'], expanded: true }
@@ -290,19 +296,14 @@ test('search cache preserves state across navigation and resets on logout', asyn
 
 test('library shelf prevents white-screen flash with module-level cache and non-blocking background refresh', async () => {
   const librarySource = await readFile(new URL('../src/components/LibraryView.vue', import.meta.url), 'utf8')
-  const css = await readFile(new URL('../src/style.css', import.meta.url), 'utf8')
-
-  // Verify module-level cache to ensure instantaneous rendering on tab return
-  assert.match(librarySource, /let cachedBooks:\s*Book\[\]\s*=\s*\[\]/)
-  assert.match(librarySource, /const books = ref<Book\[\]>\(cachedBooks\)/)
-  assert.match(librarySource, /const loading = ref\(cachedBooks\.length === 0\)/)
-
-  // Verify skeleton placeholder is hidden when cached books exist
-  assert.match(librarySource, /v-if="loading && !books\.length"/)
-
-  // Verify continue card does not vanish during background load
-  assert.match(librarySource, /v-if="continuing && \(!loading \|\| books\.length\)"/)
-
+  const css = await styles()
+  const store = await readFile(new URL('../src/stores/library.ts', import.meta.url), 'utf8')
+  assert.match(store, /books = shallowRef<Book\[\]>/)
+  assert.match(store, /loading\.value = !loaded\.value/)
+  assert.match(store, /'session-expired', clearShelfCache/)
+  assert.match(store, /'user-logged-out', clearShelfCache/)
+  assert.doesNotMatch(librarySource, /fetchContinuingChapterTitle/)
+  assert.match(librarySource, /v-if="continuing/)
   // Verify book cards do not force opacity 0 enter animation
   assert.doesNotMatch(css, /\.book-card\s*\{[^}]*animation:\s*enter/)
 })
