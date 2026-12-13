@@ -141,7 +141,12 @@ func cleanSearchTitle(title string) string {
 }
 
 func cleanIntro(s string) string {
-	return strings.Join(strings.Fields(s), " ")
+	cleaned := strings.Join(strings.Fields(s), " ")
+	runes := []rune(cleaned)
+	if len(runes) > 80 {
+		return string(runes[:80]) + "…"
+	}
+	return cleaned
 }
 
 func (s *Service) Get(ctx context.Context, platformID, boardID string, forceRefresh bool) (Response, error) {
@@ -364,12 +369,16 @@ func parseShuqiJSON(body []byte) ([]Item, error) {
 		if ch := strings.TrimSpace(r.LastChapterName); ch != "" {
 			metric = statusLabel + " · " + ch
 		}
+		cover := strings.TrimSpace(r.Cover)
+		if strings.HasPrefix(cover, "http://") {
+			cover = "https://" + strings.TrimPrefix(cover, "http://")
+		}
 		items = append(items, Item{
 			Rank:        i + 1,
 			Title:       title,
 			SearchTitle: cleanSearchTitle(title),
 			Author:      strings.TrimSpace(r.Author),
-			Cover:       strings.TrimSpace(r.Cover),
+			Cover:       cover,
 			Category:    strings.TrimSpace(r.Category),
 			Intro:       cleanIntro(r.Desc),
 			Score:       score,

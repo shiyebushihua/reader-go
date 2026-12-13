@@ -244,7 +244,7 @@ onMounted(async () => {
           <span v-if="item.category" class="ranking-cat-pill">{{ item.category }}</span>
         </div>
 
-        <p v-if="item.intro" class="ranking-intro">{{ item.intro }}</p>
+        <div v-if="item.intro" class="ranking-intro">{{ item.intro }}</div>
 
         <div class="ranking-card-foot">
           <span v-if="item.metric" class="ranking-metric">{{ item.metric }}</span>
@@ -454,6 +454,8 @@ onMounted(async () => {
   border: 1px solid var(--line);
   background: var(--surface);
   cursor: pointer;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
@@ -581,7 +583,7 @@ onMounted(async () => {
 
 .ranking-intro {
   margin: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.42;
   max-height: 2.84em;
   color: var(--muted);
@@ -589,6 +591,8 @@ onMounted(async () => {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 .ranking-card-foot {
@@ -647,7 +651,7 @@ onMounted(async () => {
     font-size: 13.5px;
   }
   .ranking-intro {
-    font-size: 11px;
+    font-size: 11.5px;
     line-height: 1.38;
     max-height: 2.76em;
   }
