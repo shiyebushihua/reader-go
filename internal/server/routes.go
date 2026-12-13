@@ -33,6 +33,8 @@ func (s *Server) routes() {
 	s.route("POST /api/v1/admin/sources/{id}/check", true, false, s.checkSource)
 	s.route("POST /api/v1/search", true, false, s.searchBooks)
 	s.route("POST /api/v1/search/stream", true, false, s.searchBooksStream)
+	s.route("GET /api/v1/rankings/meta", true, false, s.rankingMeta)
+	s.route("GET /api/v1/rankings", true, false, s.rankings)
 	s.route("GET /api/v1/books", true, false, s.books)
 	s.route("POST /api/v1/books/online", true, false, s.onlineBook)
 	s.route("GET /api/v1/books/{id}", true, false, s.getBook)

@@ -50,6 +50,41 @@ const readingKey = ref('')
 const added = ref<Record<string, string>>({})
 const searchedKeyword = ref('')
 const sourceFilter = ref<'hasBooks' | 'searching' | 'all'>('hasBooks')
+const pendingAutoSearch = ref(false)
+
+defineOptions({ name: 'SearchView' })
+
+// 本地搜索历史（最近 10 条）
+const HISTORY_KEY = 'reader_search_history'
+function loadHistory(): string[] {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY)
+    const arr = raw ? JSON.parse(raw) : []
+    return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string' && !!x.trim()).slice(0, 10) : []
+  } catch {
+    return []
+  }
+}
+const searchHistory = ref<string[]>(loadHistory())
+function pushHistory(kw: string) {
+  const clean = kw.trim()
+  if (!clean) return
+  const next = [clean, ...searchHistory.value.filter(item => item !== clean)].slice(0, 10)
+  searchHistory.value = next
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(next)) } catch {}
+}
+function removeHistory(kw: string) {
+  searchHistory.value = searchHistory.value.filter(item => item !== kw)
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(searchHistory.value)) } catch {}
+}
+function clearHistory() {
+  searchHistory.value = []
+  try { localStorage.removeItem(HISTORY_KEY) } catch {}
+}
+function searchFromHistory(kw: string) {
+  keyword.value = kw
+  void search()
+}
 
 // 搜索范围折叠卡片与超时控制
 const scopeExpanded = ref(false)
@@ -62,11 +97,11 @@ const showPickerModal = ref(false)
 const pickerQuery = ref('')
 const pickerGroup = ref('')
 const pickerPage = ref(1)
-const pickerPageSize = 5
+const pickerPageSize = 20
 
-// 搜索结果分页状态（保持每页 5 条不变）
+// 搜索结果分页状态（默认每页 10 条）
 const resultPage = ref(1)
-const resultPageSize = ref(5)
+const resultPageSize = ref(10)
 const hudExpanded = ref(false)
 const viewMode = ref<'aggregated' | 'flat'>('aggregated')
 const expandedWorks = ref<Record<string, boolean>>({})
@@ -277,6 +312,10 @@ async function load() {
     error.value = `加载书源列表失败：${message(e)}`
   } finally {
     loading.value = false
+    if (pendingAutoSearch.value && keyword.value.trim() && enabled.value.length) {
+      pendingAutoSearch.value = false
+      void search()
+    }
   }
 }
 
@@ -392,6 +431,7 @@ async function search() {
   }
   const kw = keyword.value.trim()
   if (!kw) return
+  pushHistory(kw)
   if (!loading.value && activePreset.value !== 'all' && !selected.value.length) {
     error.value = '当前筛选范围内没有可用书源，请切换为「全部可用源」或在书源管理中启用书源。'
     return
@@ -581,14 +621,24 @@ function applyHashQuery() {
   if (qIdx < 0) return
   const params = new URLSearchParams(hash.slice(qIdx + 1))
   const q = params.get('q')?.trim()
-  if (q && q !== keyword.value) {
+  const auto = params.get('auto') === '1'
+  if (q) {
+    const changed = q !== keyword.value || q !== searchedKeyword.value
     keyword.value = q
+    if (auto && (changed || !searched.value)) {
+      if (loading.value) {
+        pendingAutoSearch.value = true
+      } else if (enabled.value.length) {
+        void search()
+      }
+    }
   }
 }
 
 onMounted(() => {
   applyHashQuery()
   load()
+  window.addEventListener('hashchange', applyHashQuery)
 })
 
 // Cached searches keep their results and in-flight request, not global UI handlers.
@@ -605,6 +655,7 @@ onUnmounted(() => {
   if (timerId) clearInterval(timerId)
   if (abortCtrl) abortCtrl.abort()
   window.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener('hashchange', applyHashQuery)
 })
 </script>
 
@@ -658,6 +709,20 @@ onUnmounted(() => {
         <span>搜索</span>
         <ArrowRight :size="18" />
       </button>
+    </div>
+
+    <!-- 最近搜索历史胶囊 -->
+    <div v-if="searchHistory.length" class="search-history-row">
+      <span class="search-history-label"><Clock :size="12" /> 最近</span>
+      <div class="search-history-pills">
+        <span v-for="h in searchHistory" :key="h" class="history-chip">
+          <button type="button" class="history-chip-text" @click="searchFromHistory(h)">{{ h }}</button>
+          <button type="button" class="history-chip-del" :aria-label="`删除历史 ${h}`" @click.stop="removeHistory(h)">
+            <X :size="11" />
+          </button>
+        </span>
+      </div>
+      <button type="button" class="history-clear-btn" @click="clearHistory">清空</button>
     </div>
 
     <!-- 上下折叠式「搜索范围与超时设置」卡片 -->
@@ -798,15 +863,6 @@ onUnmounted(() => {
         </span>
       </div>
       <div class="search-hud-actions">
-        <button
-          v-if="searching"
-          type="button"
-          class="search-stop-btn"
-          @click="stopSearch"
-        >
-          <Square :size="13" />
-          停止搜索
-        </button>
         <button
           type="button"
           class="hud-expand-toggle-btn"
@@ -949,10 +1005,10 @@ onUnmounted(() => {
         <label class="page-size-label">
           <span>每页</span>
           <select v-model.number="resultPageSize" class="page-size-select" @change="resultPage = 1">
-            <option :value="3">3 条</option>
             <option :value="5">5 条</option>
             <option :value="10">10 条</option>
             <option :value="20">20 条</option>
+            <option :value="50">50 条</option>
           </select>
         </label>
         <span class="page-current-info">第 {{ resultPage }} / {{ totalDisplayPages }} 页</span>
@@ -1329,3 +1385,87 @@ onUnmounted(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.search-history-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+
+.search-history-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.search-history-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.history-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  overflow: hidden;
+  transition: border-color 0.15s ease;
+}
+
+.history-chip:hover {
+  border-color: var(--accent);
+}
+
+.history-chip-text {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  padding: 3px 6px 3px 10px;
+  cursor: pointer;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-chip-del {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  padding: 3px 7px 3px 2px;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.history-chip-del:hover {
+  color: var(--ink);
+}
+
+.history-clear-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
+.history-clear-btn:hover {
+  color: var(--accent);
+}
+</style>

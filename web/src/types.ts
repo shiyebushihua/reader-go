@@ -12,3 +12,7 @@ export interface Audit { id:string; actor:string; action:string; target:string; 
 export interface BookSourceCandidate { sourceId:string; sourceName:string; bookUrl:string; title:string; author:string; latestChapter?:string; cover?:string; isCurrent:boolean }
 export interface PurifyRule { id:string; name:string; pattern:string; replacement:string; enabled:boolean; isRegex?:boolean }
 export interface BookCacheStatus { bookId:string; totalChapters:number; cachedChapters:number }
+export interface RankingBoardMeta { id:string; name:string }
+export interface RankingPlatformMeta { id:string; name:string; boards:RankingBoardMeta[] }
+export interface RankingItem { rank:number; title:string; searchTitle:string; author:string; cover:string; category:string; intro:string; score:string; metric:string }
+export interface RankingResponse { platform:string; board:string; boardName:string; updatedAt:string; cached:boolean; items:RankingItem[] }

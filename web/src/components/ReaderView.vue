@@ -43,6 +43,7 @@ import {
 } from 'lucide-vue-next'
 import { api, ApiError, id, message, getExportUrl, streamSearch } from '../api'
 import { toTraditional, toSimplified } from '../chinese'
+import ChangeSourceModal from './ChangeSourceModal.vue'
 import type { Book, Chapter, ChapterContent, Progress, Bookmark, Settings, SearchResult, Source, BookSourceCandidate, PurifyRule, BookCacheStatus } from '../types'
 import { settingLimits, settingsError } from '../validation'
 import {
@@ -922,138 +923,29 @@ function onReaderBodyClick(e: MouseEvent) {
   showControls.value = !showControls.value
 }
 
-// Change Source Logic (SSE streaming across all enabled sources)
+// Change Source Logic (delegated to shared ChangeSourceModal)
 function closeChangeSourceModal() {
-  if (changeSourceAbort) {
-    changeSourceAbort.abort()
-    changeSourceAbort = null
-  }
-  changeSourceLoading.value = false
   changeSourceOpen.value = false
 }
 
-async function openChangeSourceModal() {
+function openChangeSourceModal() {
   changeSourceOpen.value = true
-  changeSourceError.value = ''
-  changeSourceQuery.value = book.value?.title || ''
-  await executeSearchSources()
 }
 
-function rankChangeSource(list: SearchResult[]): SearchResult[] {
-  const targetTitle = (book.value?.title || '').trim().toLowerCase()
-  const targetAuthor = (book.value?.author || '').trim().toLowerCase()
-  const score = (r: SearchResult) => {
-    let s = 0
-    const t = (r.title || '').trim().toLowerCase()
-    const a = (r.author || '').trim().toLowerCase()
-    if (isCurrentSourceItem(r)) s += 500
-    if (t === targetTitle) s += 100
-    else if (targetTitle && t.includes(targetTitle)) s += 50
-    if (targetAuthor && a && (a === targetAuthor || a.includes(targetAuthor) || targetAuthor.includes(a))) s += 40
-    if (r.latestChapter) s += 10
-    return s
-  }
-  return [...list].sort((a, b) => score(b) - score(a))
-}
-
-async function executeSearchSources() {
-  const kw = changeSourceQuery.value.trim()
-  if (!kw) return
-  if (changeSourceAbort) {
-    changeSourceAbort.abort()
-    changeSourceAbort = null
-  }
-  changeSourceLoading.value = true
-  changeSourceError.value = ''
-  changeSourceResults.value = []
-  changeSourceProgress.value = { completed: 0, total: 0 }
-  const abort = new AbortController()
-  changeSourceAbort = abort
-  let failedSources = 0
-  let timeoutSources = 0
-  try {
-    const seen = new Set<string>()
-    await streamSearch(
-      { keyword: kw, timeoutSeconds: 15 },
-      {
-        onStart: (data) => {
-          changeSourceProgress.value = { completed: 0, total: data.total }
-          if (data.total === 0) {
-            changeSourceError.value = '当前暂无已启用的个人书源，请先前往「书源管理」导入并启用书源。'
-          }
-        },
-        onProgress: (p) => {
-          changeSourceProgress.value = { completed: p.completed, total: p.total }
-          if (p.sourceId && p.sourceName && !sourcesMap.value[p.sourceId]) {
-            sourcesMap.value[p.sourceId] = p.sourceName
-          }
-          if (p.status === 'timeout') timeoutSources++
-          else if (p.status === 'error') failedSources++
-          if (p.results && p.results.length > 0) {
-            const merged = [...changeSourceResults.value]
-            let added = false
-            for (const item of p.results) {
-              const k = `${item.sourceId}:${item.url}`
-              if (!seen.has(k)) {
-                seen.add(k)
-                merged.push(item)
-                added = true
-              }
-            }
-            if (added) {
-              changeSourceResults.value = rankChangeSource(merged)
-            }
-          }
-        },
-        onDone: () => {
-          if (!changeSourceResults.value.length && changeSourceProgress.value.total > 0) {
-            changeSourceError.value = `已检索 ${changeSourceProgress.value.total} 个书源，未找到匹配结果（超时 ${timeoutSources} 个、失败 ${failedSources} 个）。可修改关键词重试。`
-          }
-        }
-      },
-      abort.signal
-    )
-  } catch (e) {
-    if (!abort.signal.aborted) {
-      changeSourceError.value = `换源检索失败：${message(e)}`
-    }
-  } finally {
-    if (changeSourceAbort === abort) {
-      changeSourceAbort = null
-      changeSourceLoading.value = false
-    }
-  }
-}
-
-async function applyChangeSource(result: SearchResult) {
-  if (changeSourceSubmitting.value || isCurrentSourceItem(result)) return
-  changeSourceSubmitting.value = true
-  changeSourceError.value = ''
-  try {
-    const res = await api<{ ok: boolean; currentChapterId: string; sourceName: string }>(`${path}/change-source`, 'POST', {
-      sourceId: result.sourceId,
-      url: result.url,
-      currentChapterTitle: currentChapterName.value
-    })
-    notice.value = `已切换至「${res.sourceName || result.sourceName || '新书源'}」`
-    closeChangeSourceModal()
-    setTimeout(() => { notice.value = '' }, 3500)
-    // Reload book metadata and chapters
-    const [b, c] = await Promise.all([
-      api<Book>(path),
-      api<Chapter[]>(`${path}/chapters`)
-    ])
-    book.value = b
-    chapters.value = c || []
-    if (res.currentChapterId) {
-      await openChapter(res.currentChapterId, 0, false)
-    } else if (chapters.value[0]) {
-      await openChapter(chapters.value[0].id, 0, false)
-    }
-  } catch (e) {
-    changeSourceError.value = `切换书源失败：${message(e)}`
-  } finally {
-    changeSourceSubmitting.value = false
+async function onSourceChanged(payload: { sourceName: string; currentChapterId?: string }) {
+  notice.value = `已切换至「${payload.sourceName}」`
+  changeSourceOpen.value = false
+  setTimeout(() => { notice.value = '' }, 3500)
+  const [b, c] = await Promise.all([
+    api<Book>(path),
+    api<Chapter[]>(`${path}/chapters`)
+  ])
+  book.value = b
+  chapters.value = c || []
+  if (payload.currentChapterId) {
+    await openChapter(payload.currentChapterId, 0, false)
+  } else if (chapters.value[0]) {
+    await openChapter(chapters.value[0].id, 0, false)
   }
 }
 
@@ -2019,91 +1911,13 @@ defineExpose({canLeave})
       </aside>
 
       <!-- Change Source Dialog Modal -->
-      <div v-if="changeSourceOpen" class="modal-backdrop" @click="closeChangeSourceModal">
-        <div class="modal-card change-source-dialog" @click.stop>
-          <div class="modal-header">
-            <div>
-              <h3>换源</h3>
-              <p class="muted" style="font-size: 13px; margin-top: 2px;">
-                《{{ book?.title }}》
-                <span class="current-source-pill">当前书源：{{ currentSourceName || '未知书源' }}</span>
-              </p>
-            </div>
-            <button class="icon-button" @click="closeChangeSourceModal" aria-label="关闭换源">
-              <X :size="18" />
-            </button>
-          </div>
-
-          <!-- Search Bar within Modal -->
-          <div class="modal-search-row">
-            <input
-              v-model="changeSourceQuery"
-              placeholder="搜索关键词…"
-              @keyup.enter="executeSearchSources"
-            />
-            <button class="primary" :disabled="changeSourceLoading" @click="executeSearchSources">
-              <LoaderCircle v-if="changeSourceLoading" class="spin" :size="15" />
-              <Search v-else :size="15" />
-              <span>{{ changeSourceLoading ? '检索中' : '搜索' }}</span>
-            </button>
-          </div>
-
-          <div v-if="changeSourceLoading && changeSourceProgress.total > 0" class="change-source-progress muted">
-            <LoaderCircle class="spin" :size="14" />
-            <span>正在实时检索书源 {{ changeSourceProgress.completed }} / {{ changeSourceProgress.total }}（已发现 {{ changeSourceResults.length }} 个匹配）</span>
-          </div>
-
-          <div v-if="changeSourceError" class="error message-box" style="margin-bottom: 12px;">
-            <span>{{ changeSourceError }}</span>
-            <a href="#/sources" class="text-button">前往书源管理</a>
-          </div>
-
-          <!-- Source Candidates List -->
-          <div class="change-source-body">
-            <div v-if="changeSourceLoading && !changeSourceResults.length" class="empty" style="padding: 40px 0;">
-              <LoaderCircle class="spin" :size="28" />
-              <p class="muted" style="margin-top: 10px;">正在检索可用书源…</p>
-            </div>
-
-            <div v-else-if="!changeSourceResults.length" class="empty" style="padding: 40px 0;">
-              <p class="muted">未检索到结果。</p>
-            </div>
-
-            <div v-else class="source-candidates-list">
-              <div
-                v-for="(item, idx) in changeSourceResults"
-                :key="idx"
-                :class="['source-card-item', { active: book?.sourceId === item.sourceId }]"
-                @click="applyChangeSource(item)"
-              >
-                <div class="source-badge-tag">
-                  {{ sourcesMap[item.sourceId] || '书源 ' + item.sourceId.substring(0, 8) }}
-                </div>
-                <div class="source-info-main">
-                  <div class="source-title-row">
-                    <strong>{{ item.title }}</strong>
-                    <span v-if="item.author" class="source-author">作者：{{ item.author }}</span>
-                    <span v-if="isCurrentSourceItem(item)" class="current-badge">当前在用</span>
-                  </div>
-                  <p v-if="item.latestChapter" class="source-latest-chapter" style="font-size: 12px; color: var(--accent); margin: 2px 0 0;">
-                    最新：{{ item.latestChapter }}
-                  </p>
-                  <p class="source-url-text muted">{{ item.url }}</p>
-                  <p v-if="item.intro" class="source-intro-text">{{ item.intro }}</p>
-                </div>
-                <button
-                  class="source-action-btn"
-                  :disabled="changeSourceSubmitting || isCurrentSourceItem(item)"
-                  @click.stop="applyChangeSource(item)"
-                >
-                  <LoaderCircle v-if="changeSourceSubmitting" class="spin" :size="14" />
-                  <span v-else>{{ isCurrentSourceItem(item) ? '使用中' : '切换此源' }}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+      <ChangeSourceModal
+        :open="changeSourceOpen"
+        :book="book"
+        :current-chapter-title="currentChapterName"
+        @close="closeChangeSourceModal"
+        @changed="onSourceChanged"
+      />
 
       <!-- Batch Cache Modal -->
       <div v-if="cacheModalOpen" class="modal-backdrop" @click="cacheModalOpen = false">

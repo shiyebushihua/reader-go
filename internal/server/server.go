@@ -27,12 +27,13 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"readergo/internal/engine"
+	"readergo/internal/ranking"
 )
 
 //go:embed schema.sql
 var schema string
 
-const Version = "0.0.31"
+const Version = "0.0.32"
 const DefaultVersion = Version
 
 type Config struct {
@@ -43,6 +44,7 @@ type Server struct {
 	db       *sql.DB
 	cfg      Config
 	engine   *engine.Engine
+	ranking  *ranking.Service
 	mux      *http.ServeMux
 	imports  chan struct{}
 	search   chan struct{}
@@ -242,7 +244,7 @@ func MigrateMySQL(ctx context.Context, db *sql.DB) error {
 	return EnsureUserSourcesSchema(ctx, db)
 }
 func New(db *sql.DB, c Config, assets fs.FS) *Server {
-	s := &Server{db: db, cfg: c, engine: engine.New(), mux: http.NewServeMux(), imports: make(chan struct{}, 1), search: make(chan struct{}, 4), attempts: map[string]attempt{}}
+	s := &Server{db: db, cfg: c, engine: engine.New(), ranking: ranking.NewService(), mux: http.NewServeMux(), imports: make(chan struct{}, 1), search: make(chan struct{}, 4), attempts: map[string]attempt{}}
 	s.routes()
 	s.mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, map[string]string{"status": "ok", "version": Version})
