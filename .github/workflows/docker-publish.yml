@@ -5,7 +5,7 @@ on:
     branches:
       - main
     tags:
-      - "v*"
+      - "v*.*.*"
   workflow_dispatch:
 
 concurrency:
@@ -20,19 +20,31 @@ jobs:
   build-and-push:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       packages: write
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Read app version from server.go
+      - name: Validate version consistency
         id: version
         run: |
-          APP_VER=$(sed -n 's/^const Version = "\([^"]*\)"/\1/p' internal/server/server.go | head -n 1)
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+            APP_VER=$(bash scripts/check-version.sh "${TAG_NAME}")
+            echo "is_release=true" >> "$GITHUB_OUTPUT"
+            echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            APP_VER=$(bash scripts/check-version.sh)
+            echo "is_release=false" >> "$GITHUB_OUTPUT"
+            echo "tag_name=" >> "$GITHUB_OUTPUT"
+          fi
           echo "app_version=${APP_VER}" >> "$GITHUB_OUTPUT"
-          echo "Detected Version: ${APP_VER}"
+          echo "Validated Version: ${APP_VER}"
+
+      - name: Set up QEMU (multi-arch)
+        uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -50,19 +62,36 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=${{ steps.version.outputs.app_version }},enable=${{ steps.version.outputs.app_version != '' }}
-            type=semver,pattern={{version}}
+            type=ref,event=branch
             type=sha,prefix=sha-
+            type=raw,value=${{ steps.version.outputs.app_version }},enable=${{ steps.version.outputs.is_release == 'true' }}
+            type=raw,value=v${{ steps.version.outputs.app_version }},enable=${{ steps.version.outputs.is_release == 'true' }}
+            type=raw,value=latest,enable=${{ steps.version.outputs.is_release == 'true' }}
 
-      - name: Build and push Docker image
+      - name: Build and push multi-arch Docker image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Create GitHub Release for version tag
+        if: steps.version.outputs.is_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.version.outputs.tag_name }}
+          APP_VER: ${{ steps.version.outputs.app_version }}
+        run: |
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            echo "Release $TAG_NAME already exists, skipping creation."
+          else
+            gh release create "$TAG_NAME" \
+              --title "$TAG_NAME" \
+              --generate-notes \
+              --notes "$(printf '### Docker Image (linux/amd64, linux/arm64)\n\n```bash\ndocker pull ghcr.io/shiyebushihua/reader-go:%s\n# 国内镜像加速\ndocker pull ghcr.1ms.run/shiyebushihua/reader-go:%s\n```\n' "$APP_VER" "$APP_VER")"
+          fi

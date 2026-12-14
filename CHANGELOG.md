@@ -2,7 +2,7 @@
 
 All notable changes to the Reader Go project will be documented in this file.
 
-## [v0.0.38] - Unreleased
+## [v0.0.38] - 2026-12-14
 
 - Redesign recent reading, preserve shelf filters and scroll position, and add density and browsing options.
 - Apply system, manual or scheduled appearance before initial render. Improve reader controls, keyboard navigation, search and rankings.
