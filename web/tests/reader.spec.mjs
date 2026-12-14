@@ -52,6 +52,43 @@ test.beforeEach(async ({ page }, info) => {
 })
 test.afterEach(async ({}, info) => { await info.cleanup?.() })
 
+test('primary tabs keep content visible on cold and cached switches', async ({ page }) => {
+  await page.route('**/assets/*View-*.js', async route => {
+    await new Promise(resolve => setTimeout(resolve, 310))
+    await route.continue()
+  })
+  await page.route('**/api/v1/rankings/meta', async route => {
+    await new Promise(resolve => setTimeout(resolve, 160))
+    await route.fulfill({ json: { data: { platforms: [] } } })
+  })
+  await page.goto(origin)
+  await expect(page.locator('.shelf-cover')).toBeVisible()
+  await page.evaluate(() => {
+    const flashes = new Set()
+    let id
+    function sample() {
+      const main = document.querySelector('main')
+      const blocks = [...(main?.children || [])].filter(el => el.offsetHeight && el.getBoundingClientRect().top < innerHeight)
+      if (!blocks.length || main.innerText.includes('页面加载中') || blocks.some(el => Number(getComputedStyle(el).opacity) < 0.15)) {
+        flashes.add(location.hash)
+      }
+      id = requestAnimationFrame(sample)
+    }
+    sample()
+    window.stopSampling = () => { cancelAnimationFrame(id); return [...flashes] }
+  })
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme })
+    for (const [tab, title] of [['ranking', '排行榜'], ['search', '搜索'], ['profile', '我的'], ['library', '我的书架']]) {
+      await page.locator(`.bottom-nav a[href="#/${tab}"]`).tap()
+      await expect(page.locator('main h1')).toContainText(title)
+      if (tab === 'ranking') await expect(page.locator('.ranking-loading')).toHaveCount(0)
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    }
+  }
+  expect(await page.evaluate(() => window.stopSampling())).toEqual([])
+})
+
 test('mobile shelf, admin entry and retained search without redundant TOC requests', async ({ page }) => {
   let toc = 0
   page.on('request', req => { if (req.url().endsWith('/chapters')) toc++ })
