@@ -48,18 +48,16 @@ button, .button {
   font-weight: 550;
   cursor: pointer;
   box-shadow: var(--shadow-subtle);
-  transition: color var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast), box-shadow var(--transition-fast);
+  transition: color var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 button:hover, .button:hover {
   background: var(--surface-hover);
   border-color: var(--line-strong);
-  transform: translateY(-1px);
   box-shadow: var(--shadow-card);
 }
 
 button:active, .button:active {
-  transform: translateY(1px) scale(0.985);
   background: var(--surface-active);
   box-shadow: none;
 }

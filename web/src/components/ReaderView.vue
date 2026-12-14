@@ -82,13 +82,19 @@ interface ExtendedReaderPrefs {
   autoHide: boolean
 }
 
+import { useSlowLoad } from '../composables/useSlowLoad'
+import { books, session, updateShelf } from '../stores/library'
+
 const props = defineProps<{ userId: string; bookId: string; initialChapter?: string }>()
 const path = `/books/${id(props.bookId)}`
 
 // Core data states
-const book = ref<Book | null>(null)
+const snapshot = books.value.find(item => item.id === props.bookId)
+const epoch = session.value
+const book = ref<Book | null>(snapshot ? { ...snapshot } : null)
 const chapters = ref<Chapter[]>([]), content = ref<ChapterContent | null>(null), bookmarks = ref<Bookmark[]>([])
 const loading = ref(true), chapterLoading = ref(false), error = ref(''), notice = ref('')
+const slow = useSlowLoad(() => loading.value || chapterLoading.value)
 const panel = ref<'toc' | 'settings' | 'bookmarks' | ''>('')
 const position = ref(0), version = ref(0), dirty = ref(false), saving = ref(false), conflict = ref(false)
 const savedLabel = ref('进度一致'), note = ref(''), bookmarkBusy = ref(false), settingsBusy = ref(false), showAdvancedPrefs = ref(false)
@@ -564,6 +570,9 @@ async function load() {
     getChapters(props.bookId)
   ])
   if (cachedBook && cachedChapters && cachedChapters.length > 0) {
+    if (snapshot?.progress && snapshot.progress.version > (cachedBook.progress?.version ?? 0)) {
+      cachedBook.progress = snapshot.progress
+    }
     if (local) cachedBook.progress = local
     book.value = cachedBook
     chapters.value = cachedChapters
@@ -1020,7 +1029,8 @@ async function saveProgress(): Promise<boolean> {
   if (!content.value || !dirty.value) return true
   if (conflict.value) return false
   clearTimeout(timer)
-  const snapshot = { chapterId: content.value.id, position: position.value, version:version.value }
+  const snapshot = { chapterId: content.value.id, position: position.value, version: version.value }
+  const chapter = chapters.value[index.value]
   const stored = stage(props.userId, props.bookId, snapshot)
   saving.value = true
   savePromise = (async () => {
@@ -1032,9 +1042,12 @@ async function saveProgress(): Promise<boolean> {
       if (book.value) {
         book.value.progress = {
           chapterId: snapshot.chapterId,
+          chapterIndex: chapter?.index,
+          chapterTitle: chapter?.title,
           position: snapshot.position,
           version: saved.version
         }
+        if (books.value.some(item => item.id === props.bookId)) updateShelf(epoch, props.bookId, { ...book.value })
         void saveBook(book.value).catch(cacheWarning)
       }
       return true
@@ -2130,9 +2143,9 @@ defineExpose({canLeave})
         aria-label="正文"
         @scroll.passive="onScroll"
       >
-        <div v-if="loading || chapterLoading" class="empty" role="status" style="padding-top: 160px;">
-          <LoaderCircle class="spin" :size="32" />
-          <p style="margin-top: 14px; font-family: var(--font-serif); letter-spacing: 1px;">加载中…</p>
+        <div v-if="!content && (loading || chapterLoading)" class="reading-paper" role="status">
+          <span class="eyebrow">{{ book?.title || '阅读' }}</span>
+          <p v-if="slow" class="text-center">正在打开正文…</p>
         </div>
 
         <article

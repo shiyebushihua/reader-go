@@ -89,6 +89,51 @@ test('primary tabs keep content visible on cold and cached switches', async ({ p
   expect(await page.evaluate(() => window.stopSampling())).toEqual([])
 })
 
+test('returning tabs paint at their saved offsets and slow details keep the shelf title', async ({ page }) => {
+  let reads = 0
+  await page.route('**/api/v1/books', route => {
+    reads++
+    return route.fulfill({ json: { data: Array.from({ length: 12 }, (_, i) => ({ ...book, id: i ? `test-${i}` : book.id })) } })
+  })
+  await page.route('**/api/v1/rankings/meta', route => route.fulfill({ json: { data: {
+    platforms: [{ id: 'one', name: '平台', boards: [{ id: 'a', name: '热门' }] }]
+  } } }))
+  await page.route('**/api/v1/rankings?*', route => route.fulfill({ json: { data: {
+    items: Array.from({ length: 20 }, (_, i) => ({ rank: i + 1, title: `书名${i}` }))
+  } } }))
+  await page.goto(origin)
+  const tab = name => page.locator(`.bottom-nav a[href="#/${name}"]`).tap()
+  await expect(page.locator('.shelf-cover')).toHaveCount(12)
+  await page.evaluate(() => scrollTo(0, 420))
+  await tab('ranking')
+  await expect(page.locator('.ranking-card')).toHaveCount(20)
+  await page.evaluate(() => {
+    scrollTo(0, 860)
+    window.jumps = []
+    function sample() {
+      if (document.querySelector('.ranking-card') && scrollY !== 860) window.jumps.push(['ranking', scrollY])
+      if (document.querySelector('.shelf-cover') && scrollY !== 420) window.jumps.push(['library', scrollY])
+      window.frame = requestAnimationFrame(sample)
+    }
+    sample()
+  })
+  for (const name of ['library', 'ranking', 'library']) {
+    await tab(name)
+    await expect(page.locator(name === 'library' ? '.shelf-cover' : '.ranking-card').first()).toBeVisible()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  }
+  expect(await page.evaluate(() => { cancelAnimationFrame(window.frame); return window.jumps })).toEqual([])
+  expect(reads).toBe(1)
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  await page.route(`**/api/v1/books/${book.id}`, async route => { await gate; await route.continue() })
+  try {
+    await page.locator('.shelf-item h3 a').first().tap()
+    await expect(page.locator('.book-detail h1')).toHaveText(book.title)
+    await expect(page.locator('.detail-actions-primary a')).toBeVisible()
+  } finally { release() }
+})
+
 test('shelf menu dots have a contrasting backing in both themes', async ({ page }) => {
   await page.goto(origin)
   const menu = page.locator('.shelf-menu .icon-button')
@@ -219,6 +264,7 @@ test('late chapter response cannot replace newer selection; font and slide chang
   const started = page.waitForRequest(slow)
   await go(page, `/read/${book.id}/${list[1].id}`)
   await started
+  await expect(page.locator('.reading-paper h1')).toContainText('第1章', { timeout: 400 })
   await go(page, `/read/${book.id}/${list[2].id}`)
   await expect.poll(async () => (await progress(page)).chapterIndex).toBe(2)
   await expect(page.locator('.reading-paper h1')).toContainText('第3章')

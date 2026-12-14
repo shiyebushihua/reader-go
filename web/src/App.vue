@@ -6,6 +6,7 @@ import {
   onUnmounted,
   watch,
   defineAsyncComponent,
+  nextTick,
   h,
   type Component,
 } from 'vue'
@@ -47,6 +48,12 @@ import UpdateBell from './components/UpdateBell.vue'
 import LibraryView from './components/LibraryView.vue'
 import RankingView from './components/RankingView.vue'
 import SearchView from './components/SearchView.vue'
+import { invalidateShelf } from './stores/library'
+import BookView from './components/BookView.vue'
+import ReaderView from './components/ReaderView.vue'
+
+// Cache only the shelf, never the upload form that shares LibraryView.
+const ShelfTab = { name: 'ShelfTab', render: () => h(LibraryView, { importMode: false }) }
 
 function page<T extends Component>(loader: () => Promise<{ default: T }>) {
   return defineAsyncComponent<T>({
@@ -59,8 +66,7 @@ function page<T extends Component>(loader: () => Promise<{ default: T }>) {
       ]),
   })
 }
-const BookView = page(() => import('./components/BookView.vue'))
-const ReaderView = page(() => import('./components/ReaderView.vue'))
+const profileTop = ref(0)
 const AdminView = page(() => import('./components/AdminView.vue'))
 
 const user = ref<User | null>(null),
@@ -151,11 +157,19 @@ async function syncRoute() {
     setTimeout(() => (routing = false), 0)
     return
   }
+  if (parts.value[0] === 'profile') profileTop.value = window.scrollY
+  if (['book', 'read'].includes(parts.value[0])) invalidateShelf()
   window.dispatchEvent(new Event('before-route-change'))
   route.value = next
   error.value = ''
   notice.value = ''
-  window.scrollTo(0, 0)
+  // Cached tabs restore their own position on activation, before paint.
+  if (parts.value[0] === 'profile') {
+    await nextTick()
+    window.scrollTo({ top: profileTop.value, behavior: 'instant' })
+  } else if (!['ranking', 'search'].includes(parts.value[0])) {
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  }
 }
 
 const tabs = [
@@ -662,12 +676,9 @@ function skipToMain() {
         </form>
       </section>
       <template v-else>
-        <KeepAlive include="SearchView,RankingView" :max="2">
-          <LibraryView
-            v-if="parts[0] === 'library' || parts[0] === 'import'"
-            :key="parts[0]"
-            :import-mode="parts[0] === 'import'"
-          />
+        <KeepAlive include="ShelfTab,SearchView,RankingView" :max="3">
+          <ShelfTab v-if="parts[0] === 'library'" />
+          <LibraryView v-else-if="parts[0] === 'import'" :import-mode="true" />
           <RankingView v-else-if="parts[0] === 'ranking'" />
           <SearchView v-else-if="parts[0] === 'search'" />
           <BookView v-else-if="parts[0] === 'book' && parts[1]" :key="parts[1]" :book-id="parts[1]" />

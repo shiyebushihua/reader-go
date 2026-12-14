@@ -11,6 +11,12 @@ export const refreshing = ref(false)
 export const loadError = ref('')
 export const session = ref(0)
 let pending: Promise<void> | undefined
+let freshUntil = 0
+
+export function invalidateShelf() {
+  freshUntil = 0
+  invalidateRead()
+}
 
 function invalidateRead() {
   pending = undefined
@@ -20,7 +26,7 @@ function invalidateRead() {
 
 export function clearShelfCache() {
   session.value++
-  invalidateRead()
+  invalidateShelf()
   books.value = []
   loaded.value = false
 }
@@ -33,12 +39,14 @@ if (typeof window !== 'undefined') {
 export function load(manual = false) {
   if (manual && loaded.value) refreshing.value = true
   if (pending) return pending
+  if (!manual && loaded.value && Date.now() < freshUntil) return Promise.resolve()
   loading.value = !loaded.value
   loadError.value = ''
   const request = (offlineOnly.value ? cachedShelf() : api<Book[]>('/books')).then(list => {
     if (pending !== request) return
     books.value = list || []
     loaded.value = true
+    freshUntil = Date.now() + 30_000
   }).catch(e => {
     if (pending !== request) return
     if (!loaded.value || manual || refreshing.value) {
