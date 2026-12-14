@@ -37,10 +37,11 @@ import {
   Flame,
 } from 'lucide-vue-next'
 import { api, ApiError, message } from './api'
-import type { User } from './types'
+import type { User, SystemUpdateInfo } from './types'
 import { usernamePattern, usernameError, passwordError } from './validation'
 import ConfirmModal from './components/ConfirmModal.vue'
 import AppearanceControl from './components/AppearanceControl.vue'
+import UpdateBell from './components/UpdateBell.vue'
 
 // Keep primary tabs ready so navigation never swaps through an empty async placeholder.
 import LibraryView from './components/LibraryView.vue'
@@ -71,6 +72,40 @@ const user = ref<User | null>(null),
   busy = ref(false)
 const appVersion = ref('0.0.39'),
   adminUnlocked = ref(sessionStorage.getItem('reader_admin_unlocked') === 'true')
+const updateInfo = ref<SystemUpdateInfo | null>(null),
+  checkingUpdate = ref(false),
+  dismissedUpdateVersion = ref(localStorage.getItem('reader_dismissed_update_version') || '')
+const hasUnreadUpdate = computed(
+  () =>
+    Boolean(updateInfo.value?.hasUpdate && updateInfo.value.latestVersion) &&
+    dismissedUpdateVersion.value !== updateInfo.value?.latestVersion
+)
+async function checkSystemUpdate(force = false) {
+  if (!user.value || offlineOnly.value || checkingUpdate.value) return
+  checkingUpdate.value = true
+  try {
+    const res = await api<SystemUpdateInfo>(force ? '/system/update?refresh=1' : '/system/update')
+    updateInfo.value = res
+  } catch {
+    /* Silent background check: never interrupt reading or offline mode */
+  } finally {
+    checkingUpdate.value = false
+  }
+}
+function dismissUpdateVersion(ver: string) {
+  dismissedUpdateVersion.value = ver
+  try {
+    localStorage.setItem('reader_dismissed_update_version', ver)
+  } catch {
+    /* ignore storage quota errors */
+  }
+}
+watch(
+  () => Boolean(user.value && user.value.status === 'active' && !user.value.mustChangePassword && !offlineOnly.value),
+  (ready) => {
+    if (ready && !updateInfo.value) void checkSystemUpdate(false)
+  }
+)
 let versionClicks: number[] = []
 function onVersionClick(e?: KeyboardEvent | MouseEvent) {
   if (e && 'repeat' in e && (e as KeyboardEvent).repeat) return
@@ -189,6 +224,7 @@ function expired() {
   clearOffline()
   localOwner.value = ''
   user.value = null
+  updateInfo.value = null
   adminUnlocked.value = false
   sessionStorage.removeItem('reader_admin_unlocked')
   error.value = '登录已过期，请重新登录。'
@@ -269,6 +305,7 @@ async function logout() {
     await api('/auth/logout', 'POST')
     clearOffline()
     user.value = null
+    updateInfo.value = null
     adminUnlocked.value = false
     sessionStorage.removeItem('reader_admin_unlocked')
     window.dispatchEvent(new Event('user-logged-out'))
@@ -473,17 +510,28 @@ function skipToMain() {
             <small>READER GO</small>
           </span>
         </a>
-        <span
-          class="app-version-tag"
-          role="button"
-          tabindex="0"
-          :title="'v' + appVersion"
-          @click.stop.prevent="onVersionClick"
-          @keydown.enter.stop.prevent="onVersionClick"
-          @keydown.space.stop.prevent="onVersionClick"
-        >
-          v{{ appVersion }}
-        </span>
+        <div class="sidebar-version-tools">
+          <span
+            class="app-version-tag"
+            role="button"
+            tabindex="0"
+            :title="'v' + appVersion"
+            @click.stop.prevent="onVersionClick"
+            @keydown.enter.stop.prevent="onVersionClick"
+            @keydown.space.stop.prevent="onVersionClick"
+          >
+            v{{ appVersion }}
+          </span>
+          <UpdateBell
+            :app-version="appVersion"
+            :info="updateInfo"
+            :checking="checkingUpdate"
+            :dismissed-version="dismissedUpdateVersion"
+            :is-admin="user.role === 'admin'"
+            @refresh="checkSystemUpdate(true)"
+            @dismiss="dismissUpdateVersion"
+          />
+        </div>
       </div>
       <p class="nav-caption">阅读</p>
       <nav aria-label="主要导航">
@@ -566,7 +614,10 @@ function skipToMain() {
         :href="'#/' + tab.path"
         :aria-current="activeTab === tab.path ? 'page' : undefined"
       >
-        <component :is="tab.icon" :size="22" aria-hidden="true" />
+        <span class="bottom-nav-icon">
+          <component :is="tab.icon" :size="22" aria-hidden="true" />
+          <span v-if="tab.path === 'profile' && hasUnreadUpdate" class="bottom-nav-dot" aria-hidden="true" />
+        </span>
         <span>{{ tab.label }}</span>
       </a>
     </nav>
@@ -637,15 +688,26 @@ function skipToMain() {
           <section v-else-if="parts[0] === 'profile'" class="profile-page narrow">
             <header class="page-header">
               <h1>我的</h1>
-              <button
-                type="button"
-                class="app-version-tag"
-                @click="onVersionClick"
-                @keydown.enter.prevent="onVersionClick"
-                @keydown.space.prevent="onVersionClick"
-              >
-                v{{ appVersion }}
-              </button>
+              <div class="profile-header-tools">
+                <button
+                  type="button"
+                  class="app-version-tag"
+                  @click="onVersionClick"
+                  @keydown.enter.prevent="onVersionClick"
+                  @keydown.space.prevent="onVersionClick"
+                >
+                  v{{ appVersion }}
+                </button>
+                <UpdateBell
+                  :app-version="appVersion"
+                  :info="updateInfo"
+                  :checking="checkingUpdate"
+                  :dismissed-version="dismissedUpdateVersion"
+                  :is-admin="user.role === 'admin'"
+                  @refresh="checkSystemUpdate(true)"
+                  @dismiss="dismissUpdateVersion"
+                />
+              </div>
             </header>
             <div class="account">
               <span class="avatar">{{ user.username.slice(0, 1).toUpperCase() }}</span>

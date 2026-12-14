@@ -45,6 +45,7 @@ type Server struct {
 	cfg      Config
 	engine   *engine.Engine
 	ranking  *ranking.Service
+	updater  *updateChecker
 	mux      *http.ServeMux
 	imports  chan struct{}
 	search   chan struct{}
@@ -244,7 +245,7 @@ func MigrateMySQL(ctx context.Context, db *sql.DB) error {
 	return EnsureUserSourcesSchema(ctx, db)
 }
 func New(db *sql.DB, c Config, assets fs.FS) *Server {
-	s := &Server{db: db, cfg: c, engine: engine.New(), ranking: ranking.NewService(), mux: http.NewServeMux(), imports: make(chan struct{}, 1), search: make(chan struct{}, 4), attempts: map[string]attempt{}}
+	s := &Server{db: db, cfg: c, engine: engine.New(), ranking: ranking.NewService(), updater: newUpdateChecker(), mux: http.NewServeMux(), imports: make(chan struct{}, 1), search: make(chan struct{}, 4), attempts: map[string]attempt{}}
 	s.routes()
 	s.mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, map[string]string{"status": "ok", "version": Version})

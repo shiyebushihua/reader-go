@@ -14,6 +14,29 @@
   margin-bottom: 8px;
 }
 .sidebar .brand { gap: 8px; }
+.sidebar-version-tools,
+.profile-header-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.bottom-nav-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.bottom-nav-dot {
+  position: absolute;
+  top: -1px;
+  right: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #ef4444;
+  box-shadow: 0 0 0 2px var(--surface);
+  pointer-events: none;
+}
 .account strong { overflow-wrap: anywhere; }
 .account-actions button { color: var(--muted); min-height: 40px; min-width: 40px; }
 .account-actions button:hover, .profile-logout:hover { color: var(--danger); background: var(--danger-bg); }

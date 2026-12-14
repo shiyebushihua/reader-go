@@ -2,7 +2,7 @@
 
 English | [简体中文](README_ZH.md)
 
-A modern, high-performance, self-hosted web reading service built with Go + Vue 3 + TypeScript, currently at development version **v0.0.38**. Docker builds the frontend from source and embeds it into a single Go binary—no Node.js or JVM runtime is required in production.
+A modern, high-performance, self-hosted web reading service built with Go + Vue 3 + TypeScript. Pre-built multi-architecture Docker images (`linux/amd64`, `linux/arm64`) embed the compiled frontend into a single Go binary—no Node.js or JVM runtime is required in production.
 
 ---
 
@@ -38,6 +38,7 @@ The app follows the system by default. Toggle the palette on the sign-in page or
 - **Bootstrap Token Onboarding**: No public registration and no default credentials; initial administrator setup requires an explicit setup token.
 - **Discreet Admin Console**: Authenticated administrators tap the version badge 5 times consecutively to reveal management tools; all endpoints strictly enforce server-side authorization.
 - **Audit Logging & Health Probes**: Comprehensive operational audit trail and `/health/live` / `/health/ready` Kubernetes-style probes.
+- **Silent Update Notification Bell**: Periodically checks GitHub Releases (6-hour in-memory cache) and shows a subtle red dot on the notification bell only when a newer version is available; completely silent otherwise (disable via `READER_UPDATE_CHECK=false`).
 
 ### 5. Dual Database Persistence Support
 - **External MySQL 8.0+**: Robust transactional engine designed for multi-user production environments.
@@ -47,15 +48,59 @@ The app follows the system by default. Toggle the palette on the sign-in page or
 
 ## Deployment Guide
 
-### Docker Compose (Recommended)
+Official multi-architecture images (`linux/amd64` and `linux/arm64`) are published to GitHub Container Registry (GHCR):
+
+- **Official image**: `ghcr.io/shiyebushihua/reader-go:latest` (pinning an explicit version such as `:0.0.39` is recommended for production)
+- **China mainland mirror**: `ghcr.1ms.run/shiyebushihua/reader-go:latest` (or `:0.0.39`)
+- **All releases**: [GitHub Releases](https://github.com/shiyebushihua/reader-go/releases) · [GHCR Packages](https://github.com/shiyebushihua/reader-go/pkgs/container/reader-go)
+
+> Generate a random `READER_SETUP_TOKEN` (at least 24 characters) before first launch, e.g. `openssl rand -hex 24`.
+
+### Option 1: Quick Start with Single Container (Built-in SQLite)
+
+Zero external database required—ideal for personal hosting:
+
+```bash
+docker run -d \
+  --name reader-go \
+  --restart unless-stopped \
+  --init \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  --memory=512m \
+  --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
+  -p 8081:8080 \
+  -v $(pwd)/reader-data:/data \
+  -e READER_DB_DRIVER=sqlite \
+  -e READER_PUBLIC_URL=http://your-server-ip:8081 \
+  -e READER_COOKIE_SECURE=false \
+  -e READER_SETUP_TOKEN=replace_with_at_least_24_char_random_token \
+  ghcr.io/shiyebushihua/reader-go:latest
+```
+
+> Behind an HTTPS reverse proxy, set `READER_PUBLIC_URL=https://reader.example.com` and `READER_COOKIE_SECURE=true`.
+
+### Option 2: Docker Compose (Recommended for Production)
 
 1. **`compose.yaml`**:
 ```yaml
 services:
   reader:
-    image: reader-go:latest
+    # Pin a release tag for predictable upgrades and rollbacks (or swap ghcr.io for ghcr.1ms.run in mainland China)
+    image: ghcr.io/shiyebushihua/reader-go:0.0.39
     container_name: reader-go
     restart: unless-stopped
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
       - "8081:8080"
     environment:
@@ -64,26 +109,35 @@ services:
       READER_PUBLIC_URL: "https://reader.example.com"
       READER_COOKIE_SECURE: "true"
       READER_SETUP_TOKEN: "your_random_bootstrap_token_minimum_24_chars"
-      # For external MySQL:
+      # Embedded SQLite (uncomment below and remove MySQL vars if you prefer zero-DB setup):
+      # READER_DB_DRIVER: "sqlite"
+      # External MySQL 8.0+:
       READER_DB_DRIVER: "mysql"
       READER_DB_HOST: "127.0.0.1"
       READER_DB_PORT: "3306"
       READER_DB_NAME: "reader"
       READER_DB_USER: "reader"
       READER_DB_PASSWORD: "your_mysql_password"
-      # For local SQLite, uncomment below:
-      # READER_DB_DRIVER: "sqlite"
     volumes:
       - ./data:/data
 ```
 
-2. **Start the service**:
+2. **Pull and start**:
 ```bash
+docker compose pull
 docker compose up -d
 ```
 
 3. **Bootstrap setup**:
-Open the home page in a browser, enter your `READER_SETUP_TOKEN`, and configure the initial admin username and password.
+Open the home page in a browser, enter your `READER_SETUP_TOKEN`, and create the initial administrator account.
+
+### Upgrading & Rollback
+
+- **Upgrade**: Bump the version tag in `compose.yaml` (e.g. `0.0.40`) and run:
+  ```bash
+  docker compose pull && docker compose up -d
+  ```
+- **Rollback**: Switch the tag back to the previous version (e.g. `0.0.39`) and run `docker compose up -d`. All books and progress live in `/data` and your database.
 
 ---
 
@@ -102,6 +156,8 @@ Open the home page in a browser, enter your `READER_SETUP_TOKEN`, and configure 
 | `READER_DB_NAME` | — | If MySQL | MySQL database name |
 | `READER_DB_USER` | — | If MySQL | MySQL username |
 | `READER_DB_PASSWORD` | — | If MySQL | MySQL password |
+| `READER_UPDATE_CHECK` | `true` | No | Enable background version update check (`false` for air-gapped environments) |
+| `READER_UPDATE_REPO` | `shiyebushihua/reader-go` | No | GitHub repository (`owner/repo`) queried for latest releases |
 
 ---
 

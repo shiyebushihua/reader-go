@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-基于 Go + Vue 3 + TypeScript 开发的现代自托管在线阅读服务，当前开发版本 **v0.0.38**。Docker 从源码多阶段构建前端并嵌入单一 Go 二进制程序中，运行时无任何 JVM 或 Node.js 运行时依赖，开箱即用，轻量高效。
+基于 Go + Vue 3 + TypeScript 开发的现代自托管在线阅读服务，提供官方多架构 Docker 镜像（`linux/amd64`、`linux/arm64`），前端编译后嵌入单一 Go 二进制程序中，运行时无任何 JVM 或 Node.js 依赖，开箱即用，轻量高效。
 
 ### 外观与离线阅读
 
@@ -46,6 +46,7 @@
 - **首登引导安全机制**：无公开对外注册接口，无任何预置弱口令，首次启动需通过安全引导令牌（Setup Token）初始化管理员账号。
 - **隐蔽管理入口**：登录管理员账号后连续点击左上角版本徽标 5 次唤出管理后台；后端接口层层校验，权限隔离严密。
 - **操作审计与运维监控**：内置详尽的系统操作审计日志、服务就绪与探活健康检查接口（`/health/live`、`/health/ready`）。
+- **静默版本更新提示**：服务端定时（每 6 小时缓存一次）比对 GitHub Release 最新版本；平时完全静默，仅在有新版本时在铃铛通知图标处显示小红点，点击可查看更新说明与升级命令（可通过 `READER_UPDATE_CHECK=false` 关闭）。
 
 ### 5. 双数据库引擎持久化支持
 - **生产级 MySQL 8.0+**：适用于多并发、多用户的云端部署环境，提供完整的事务与严格数据一致性。
@@ -53,17 +54,62 @@
 
 ---
 
-## 快速上手与部署
+## 快速上手与镜像部署
 
-### 方式一：Docker Compose 生产部署（推荐）
+官方预构建镜像托管在 GitHub Container Registry（GHCR），同时支持 **`linux/amd64`**（常规 x86 服务器）与 **`linux/arm64`**（ARM 服务器 / 树莓派 / Apple Silicon）：
 
-1. **准备 `compose.yaml` 文件**：
+- **官方镜像地址**：`ghcr.io/shiyebushihua/reader-go:latest`（生产环境推荐锁定具体版本号，如 `:0.0.39`）
+- **国内镜像加速地址**：`ghcr.1ms.run/shiyebushihua/reader-go:latest`（或 `:0.0.39`）
+- **全部版本列表**：[GitHub Releases](https://github.com/shiyebushihua/reader-go/releases) · [GHCR Packages](https://github.com/shiyebushihua/reader-go/pkgs/container/reader-go)
+
+> 首次启动前请先生成至少 24 位的随机初始化令牌（`READER_SETUP_TOKEN`），例如：`openssl rand -hex 24`。
+
+### 方式一：单容器极速部署（内置 SQLite，零数据库配置）
+
+适合个人单机部署，无需额外部署 MySQL：
+
+```bash
+docker run -d \
+  --name reader-go \
+  --restart unless-stopped \
+  --init \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  --memory=512m \
+  --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
+  -p 8081:8080 \
+  -v $(pwd)/reader-data:/data \
+  -e READER_DB_DRIVER=sqlite \
+  -e READER_PUBLIC_URL=http://你的服务器IP或域名:8081 \
+  -e READER_COOKIE_SECURE=false \
+  -e READER_SETUP_TOKEN=请替换为至少24位随机字符串 \
+  ghcr.io/shiyebushihua/reader-go:latest
+```
+
+> - 若部署在 HTTPS 反向代理后，请将 `READER_PUBLIC_URL` 改为 `https://你的域名`，并将 `READER_COOKIE_SECURE` 设为 `true`。
+> - 国内服务器如直连 `ghcr.io` 较慢，将镜像地址替换为 `ghcr.1ms.run/shiyebushihua/reader-go:latest` 即可。
+
+### 方式二：Docker Compose 部署（推荐生产使用）
+
+1. **新建 `compose.yaml` 文件**：
 ```yaml
 services:
   reader:
-    image: reader-go:latest
+    # 推荐锁定具体版本号便于升级与回滚；国内服务器可将 ghcr.io 替换为 ghcr.1ms.run
+    image: ghcr.io/shiyebushihua/reader-go:0.0.39
     container_name: reader-go
     restart: unless-stopped
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
       - "8081:8080"
     environment:
@@ -72,30 +118,39 @@ services:
       READER_PUBLIC_URL: "https://reader.example.com"
       READER_COOKIE_SECURE: "true"
       READER_SETUP_TOKEN: "your_random_bootstrap_token_minimum_24_chars"
-      # 若使用外部 MySQL：
+      # 方案 A：使用内置 SQLite（零依赖，默认取消下面一行注释并注释下方 MySQL 项）
+      # READER_DB_DRIVER: "sqlite"
+      # 方案 B：使用外部 MySQL 8.0+
       READER_DB_DRIVER: "mysql"
       READER_DB_HOST: "127.0.0.1"
       READER_DB_PORT: "3306"
       READER_DB_NAME: "reader"
       READER_DB_USER: "reader"
       READER_DB_PASSWORD: "your_mysql_password"
-      # 若使用本地 SQLite（取消注释即可）：
-      # READER_DB_DRIVER: "sqlite"
     volumes:
       - ./data:/data
 ```
 
-2. **启动服务**：
+2. **拉取镜像并启动**：
 ```bash
+docker compose pull
 docker compose up -d
 ```
 
 3. **初始化管理员**：
-首次启动后，访问系统首页，页面将引导输入 `READER_SETUP_TOKEN` 完成首任管理员账号创建。
+首次启动后访问首页，页面会引导输入 `READER_SETUP_TOKEN` 完成首任管理员账号创建。
+
+### 版本升级与回滚
+
+- **Docker Compose 升级**：将 `compose.yaml` 中的镜像版本号改为目标版本（如 `0.0.40`），然后执行：
+  ```bash
+  docker compose pull && docker compose up -d
+  ```
+- **一键回滚**：只需将镜像标签改回旧版本号（如 `0.0.39`）再执行 `docker compose up -d` 即可。数据目录 `/data` 与数据库保持持久化，升级和回滚不会丢失书籍与阅读进度。
 
 ---
 
-### 方式二：本地直接运行
+### 方式三：从源码本地运行
 
 本地只需 Go 1.24+ 与 Node.js 22：
 ```bash
@@ -130,6 +185,8 @@ go run ./cmd/reader
 | `READER_DB_NAME` | — | MySQL 时必填 | MySQL 数据库名称 |
 | `READER_DB_USER` | — | MySQL 时必填 | MySQL 用户名 |
 | `READER_DB_PASSWORD` | — | MySQL 时必填 | MySQL 密码 |
+| `READER_UPDATE_CHECK` | `true` | 否 | 是否启用后台静默版本检查（离线/内网部署可设为 `false`） |
+| `READER_UPDATE_REPO` | `shiyebushihua/reader-go` | 否 | 版本检查对应的 GitHub 仓库（`owner/repo`） |
 
 ---
 

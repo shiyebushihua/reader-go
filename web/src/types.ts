@@ -16,3 +16,4 @@ export interface RankingBoardMeta { id:string; name:string }
 export interface RankingPlatformMeta { id:string; name:string; boards:RankingBoardMeta[] }
 export interface RankingItem { rank:number; title:string; searchTitle:string; author:string; cover:string; category:string; intro:string; score:string; metric:string }
 export interface RankingResponse { platform:string; board:string; boardName:string; updatedAt:string; cached:boolean; items:RankingItem[] }
+export interface SystemUpdateInfo { currentVersion:string; latestVersion:string; hasUpdate:boolean; releaseUrl:string; releaseName:string; releaseNotes:string; publishedAt:string; checkedAt:string; disabled?:boolean; error?:string }

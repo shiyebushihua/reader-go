@@ -62,6 +62,7 @@ func (s *Server) routes() {
 		})
 		return nil
 	})
+	s.route("GET /api/v1/system/update", true, false, s.systemUpdate)
 	s.route("GET /api/v1/admin/overview", true, true, s.overview)
 	s.route("GET /api/v1/admin/audit", true, true, s.auditList)
 }
