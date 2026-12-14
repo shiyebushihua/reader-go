@@ -105,7 +105,7 @@ test('reader restores only after chapter is rendered and protects optimistic sav
   const source=await readFile(new URL('../src/components/ReaderView.vue',import.meta.url),'utf8')
   assert.match(source,/chapterLoading\.value\s*=\s*false[\s\S]*?await restore\(ratio\)/)
   assert.match(source,/e\.status===409/)
-  assert.match(source,/version:version\.value/)
+  assert.match(source,/version:\s*version\.value/)
   assert.match(source,/defineExpose\(\{canLeave\}\)/)
 })
 async function styles() {
@@ -251,7 +251,7 @@ test('reader, book detail, search, and shelf support human-centric reading flow,
 test('search cache preserves state across navigation and resets on logout', async () => {
   const { createRenderer, defineComponent, h, KeepAlive, ref, nextTick, onUnmounted } = await import('@vue/runtime-core')
   const appSource = await readFile(new URL('../src/App.vue', import.meta.url), 'utf8')
-  assert.match(appSource, /<KeepAlive include="SearchView,RankingView" :max="2">/)
+  assert.match(appSource, /<KeepAlive include="ShelfTab,SearchView,RankingView" :max="3">/)
   assert.match(appSource, /<SearchView v-else-if="parts\[0\] === 'search'"/)
   const searchSource = await readFile(new URL('../src/components/SearchView.vue', import.meta.url), 'utf8')
   assert.match(searchSource, /onDeactivated\(\(\) => \{\s*window.removeEventListener\('keydown', handleKeydown\)/)

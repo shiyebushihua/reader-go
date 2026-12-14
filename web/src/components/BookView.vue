@@ -32,15 +32,19 @@ import {
 import BookCover from './BookCover.vue'
 import ChangeSourceModal from './ChangeSourceModal.vue'
 
+import { books, session, updateShelf } from '../stores/library'
+
 const props = defineProps<{ bookId: string }>()
-const book = ref<Book | null>(null)
+const epoch = session.value
+const snapshot = books.value.find(item => item.id === props.bookId)
+const book = ref<Book | null>(snapshot ? { ...snapshot } : null)
 const chapters = ref<Chapter[]>([])
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
 const query = ref('')
-const group = ref('')
+const group = ref(snapshot?.group || '')
 const isOfflineReady = ref(false)
 const introExpanded = ref(false)
 const toolsExpanded = ref(false)
@@ -113,19 +117,18 @@ async function refreshCachedStatus() {
 
 async function load() {
   error.value = ''
-  // Instant hydration from IndexedDB so opening book detail has 0ms perceived wait
+  loading.value = true
   const [cachedBook, cachedChapters] = await Promise.all([
     getBook(props.bookId),
     getChapters(props.bookId)
   ])
-  if (cachedBook) {
-    book.value = cachedBook
+  if (cachedBook && !chapters.value.length) {
+    if (!book.value) {
+      book.value = cachedBook
+      group.value = cachedBook.group || ''
+    }
     chapters.value = cachedChapters || []
-    group.value = cachedBook.group || ''
-    loading.value = false
     void refreshCachedStatus()
-  } else {
-    loading.value = true
   }
   try {
     const [b, c] = await Promise.all([
@@ -193,6 +196,7 @@ async function remove() {
   busy.value = true
   try {
     await api(path, 'DELETE')
+    if (snapshot) updateShelf(epoch, props.bookId)
     await removeBookCache(props.bookId).catch(() => console.warn('书籍已移除，但本机缓存清理未完成。'))
     location.hash = '/library'
   } catch (e) {
@@ -215,8 +219,6 @@ async function startBatchCaching(startIndex: number) {
     percent: 0
   }
   try {
-    // Ensure the reader chunk and its CSS are available even without service worker support.
-    await import('./ReaderView.vue')
     if (!book.value) throw new Error('书籍尚未加载完成')
     await Promise.all([saveBook(book.value), saveChapters(props.bookId, chapters.value)])
     const res = await batchCacheChapters({
@@ -288,7 +290,7 @@ onMounted(() => {
     </div>
   </div>
   <div v-if="notice" class="success" role="status">{{ notice }}</div>
-  <div v-if="loading" class="empty" role="status">加载中…</div>
+  <div v-if="loading && !book" class="empty" role="status">加载中…</div>
   <template v-else-if="book">
     <section class="book-detail">
       <BookCover :title="book.title" :kind="book.kind" />
@@ -320,7 +322,7 @@ onMounted(() => {
           </button>
         </div>
         <div class="actions detail-actions-primary">
-          <a v-if="chapters.length" class="button primary" :href="`#/read/${id(book.id)}`">
+          <a v-if="chapters.length || (loading && book.chapterCount)" class="button primary" :href="`#/read/${id(book.id)}`">
             <BookOpen :size="18" />{{ book.progress ? '继续阅读' : '开始阅读' }}<ArrowRight :size="17" />
           </a>
           <button v-else disabled>暂无可读章节</button>
@@ -330,10 +332,10 @@ onMounted(() => {
           <button v-if="book.kind === 'online'" :disabled="busy || cachingBusy" @click="refresh" title="更新目录">
             <RefreshCw :size="16" />更新目录
           </button>
-          <button v-if="chapters.length && !cachingBusy" :disabled="busy" @click="cacheSubsequent" title="离线缓存后续章节">
+          <button v-if="book.chapterCount && !cachingBusy" :disabled="busy || !chapters.length" @click="cacheSubsequent" title="离线缓存后续章节">
             <Download :size="16" />缓存后续
           </button>
-          <button v-if="chapters.length && !cachingBusy" :disabled="busy" @click="cacheAll" title="缓存全书">
+          <button v-if="book.chapterCount && !cachingBusy" :disabled="busy || !chapters.length" @click="cacheAll" title="缓存全书">
             <Download :size="16" />离线全书
           </button>
           <button
@@ -349,9 +351,9 @@ onMounted(() => {
             <X :size="16" />取消缓存
           </button>
         </div>
-        <div v-if="chapters.length" class="offline-cache-panel">
+        <div v-if="chapters.length || (loading && book.chapterCount)" class="offline-cache-panel">
           <div class="offline-cache-status">
-            <span class="offline-cached-count">已缓存 {{ cachedCount }} / {{ chapters.length }} 章</span>
+            <span class="offline-cached-count">已缓存 {{ chapters.length ? cachedCount : '—' }} / {{ chapters.length || book.chapterCount }} 章</span>
             <span v-if="cachingBusy" class="offline-progress-text">
               缓存中：{{ cachingProgress.chapterTitle || '…' }} ({{ cachingProgress.current }}/{{ cachingProgress.total }})
             </span>
@@ -361,7 +363,7 @@ onMounted(() => {
           </div>
         </div>
         <p v-if="book.progress" class="fine-print">
-          读至：{{ chapters.find(c => c.id === book?.progress?.chapterId)?.title || '当前章节' }} ({{ Math.round(book.progress.position * 100) }}%)
+          读至：{{ chapters.find(c => c.id === book?.progress?.chapterId)?.title || book.progress.chapterTitle || '当前章节' }} ({{ Math.round(book.progress.position * 100) }}%)
         </p>
         <div v-if="toolsExpanded" class="book-secondary-tools">
           <form class="inline-form" @submit.prevent="saveGroup">
@@ -379,10 +381,11 @@ onMounted(() => {
     </section>
     <section class="toc-section">
       <div class="section-heading toc-heading-bar">
-        <h2>目录 <span class="count">{{ chapters.length }}</span></h2>
+        <h2>目录 <span class="count">{{ chapters.length || (loading ? book.chapterCount : 0) }}</span></h2>
         <div class="toc-controls-row">
           <button
-            v-if="book.progress?.chapterId && chapters.length"
+            v-if="book.progress?.chapterId && book.chapterCount"
+            :disabled="!chapters.length"
             type="button"
             class="secondary compact-btn"
             @click="scrollToCurrentChapter"
@@ -392,7 +395,7 @@ onMounted(() => {
             <span>定位</span>
           </button>
           <button
-            v-if="chapters.length > 1"
+            v-if="book.chapterCount > 1"
             type="button"
             class="secondary compact-btn"
             @click="tocReversed = !tocReversed"
@@ -420,7 +423,7 @@ onMounted(() => {
           <BookOpen v-if="book.progress?.chapterId === chapter.id" :size="15" />
         </a>
       </div>
-      <p v-if="!filtered.length" class="empty">
+      <p v-if="!filtered.length && (!loading || chapters.length)" class="empty">
         {{ chapters.length ? '没有匹配的章节。' : '暂无章节。' }}
       </p>
     </section>

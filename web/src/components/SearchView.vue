@@ -27,6 +27,7 @@ import {
 import { api, id, message, streamSearch, type StreamSearchProgress, type StreamSearchStart } from '../api'
 import type { Source, SearchResult, Book, AggregatedWork } from '../types'
 import BookCover from './BookCover.vue'
+import { books as shelf, load as loadShelf, loaded, session, updateShelf } from '../stores/library'
 
 interface SourceStatus {
   id: string
@@ -315,7 +316,12 @@ let shelfVersion = 0
 async function syncShelf() {
   const version = ++shelfVersion
   try {
-    const books = await api<Book[]>('/books')
+    await loadShelf()
+    if (!loaded.value) {
+      shelfUnavailable.value = true
+      return
+    }
+    const books = shelf.value
     if (version !== shelfVersion) return
     const shelfMap: Record<string, string> = {}
     for (const b of books || []) {
@@ -628,7 +634,9 @@ async function add(result: SearchResult) {
     }
   }, 10000)
   try {
+    const epoch = session.value
     const book = await api<Book>('/books/online', 'POST', result)
+    updateShelf(epoch, book.id, book)
     shelfVersion++
     added.value[k] = book.id
     if (error.value === '正在加载目录…') error.value = ''
@@ -656,7 +664,9 @@ async function readNow(result: SearchResult) {
     }
   }, 10000)
   try {
+    const epoch = session.value
     const book = await api<Book>('/books/online', 'POST', result)
+    updateShelf(epoch, book.id, book)
     shelfVersion++
     added.value[k] = book.id
     if (error.value === '正在加载正文…') error.value = ''
@@ -671,16 +681,13 @@ async function readNow(result: SearchResult) {
 
 let active = false
 let savedTop = 0
-let restoreFrame = 0
 let lastHash = ''
 function rememberScroll() {
-  if (!restoreFrame && location.hash.split('?')[0] === '#/search') savedTop = window.scrollY
+  savedTop = window.scrollY
 }
 function detachScroll() {
   active = false
-  cancelAnimationFrame(restoreFrame)
-  restoreFrame = 0
-  window.removeEventListener('scroll', rememberScroll)
+  window.removeEventListener('before-route-change', rememberScroll)
 }
 function applyHashQuery() {
   const hash = location.hash || ''
@@ -718,11 +725,8 @@ onActivated(() => {
   active = true
   void syncShelf()
   applyHashQuery()
-  window.addEventListener('scroll', rememberScroll, { passive: true })
-  restoreFrame = requestAnimationFrame(() => {
-    restoreFrame = 0
-    if (active) window.scrollTo({ top: savedTop, behavior: 'instant' })
-  })
+  window.addEventListener('before-route-change', rememberScroll)
+  window.scrollTo({ top: savedTop, behavior: 'instant' })
   window.addEventListener('keydown', handleKeydown)
   window.addEventListener('hashchange', applyHashQuery)
 })

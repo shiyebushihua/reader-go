@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, onActivated, onDeactivated, onUnmounted } from 'vue'
-import { Flame, RefreshCw, Search, LoaderCircle, AlertCircle, Sparkles, X, ChevronLeft, ChevronRight } from 'lucide-vue-next'
+import { Flame, RefreshCw, Search, AlertCircle, Sparkles, X, ChevronLeft, ChevronRight } from 'lucide-vue-next'
+import { useSlowLoad } from '../composables/useSlowLoad'
 import { api, message } from '../api'
 import type { RankingPlatformMeta, RankingResponse, RankingItem } from '../types'
 import BookCover from './BookCover.vue'
@@ -26,7 +27,7 @@ const canRight = ref(false)
 let requestId = 0
 let active = false
 let scrollTop = 0
-let frame = 0
+const slow = useSlowLoad(() => loading.value)
 
 function measureStrip() {
   const el = strip.value
@@ -49,30 +50,24 @@ function revealBoard() {
   measureStrip()
 }
 
-// App 在 hashchange 时先归零，不能在 deactivated 里读取窗口位置。
+// Capture the outgoing position even before a pending scroll event.
 function rememberScroll() {
-  if (!frame && location.hash.split('?')[0] === '#/ranking') scrollTop = window.scrollY
+  scrollTop = window.scrollY
 }
 function restore(top: number) {
   scrollTop = top
-  cancelAnimationFrame(frame)
-  frame = requestAnimationFrame(() => {
-    frame = 0
-    if (!active) return
-    revealBoard()
-    window.scrollTo({ top, behavior: 'instant' })
-  })
+  if (!active) return
+  revealBoard()
+  window.scrollTo({ top, behavior: 'instant' })
 }
 function detach() {
   active = false
-  cancelAnimationFrame(frame)
-  frame = 0
-  window.removeEventListener('scroll', rememberScroll)
+  window.removeEventListener('before-route-change', rememberScroll)
   window.removeEventListener('resize', measureStrip)
 }
 onActivated(() => {
   active = true
-  window.addEventListener('scroll', rememberScroll, { passive: true })
+  window.addEventListener('before-route-change', rememberScroll)
   window.addEventListener('resize', measureStrip)
   restore(scrollTop)
 })
@@ -146,7 +141,7 @@ async function fetchBoard(forceRefresh = false) {
 function switchBoard(platform: string, board: string) {
   if (platform === activePlatform.value && board === activeBoard.value) return
   lastBoard.set(activePlatform.value, activeBoard.value)
-  cache.set(boardKey.value, { data: data.value, query: filterText.value, top: scrollTop })
+  cache.set(boardKey.value, { data: data.value, query: filterText.value, top: window.scrollY })
   activePlatform.value = platform
   activeBoard.value = board
   const saved = cache.get(boardKey.value)
@@ -154,8 +149,11 @@ function switchBoard(platform: string, board: string) {
   data.value = saved?.data ?? null
   error.value = ''
   brokenCovers.value = {}
-  restore(saved?.top ?? 0)
-  void fetchBoard()
+  void nextTick(() => restore(saved?.top ?? 0))
+  if (data.value) {
+    requestId++
+    loading.value = refreshing.value = false
+  } else void fetchBoard()
 }
 
 function clearFilter() {
@@ -181,7 +179,7 @@ onMounted(loadMeta)
   <header class="page-header ranking-page-header">
     <div>
       <h1>排行榜</h1>
-      <p class="muted ranking-subtitle">选择平台和榜单，点击书籍按书名搜索。</p>
+      <p class="muted ranking-subtitle" role="status">{{ slow ? '正在拉取最新榜单…' : '选择平台和榜单，点击书籍按书名搜索。' }}</p>
     </div>
     <Flame class="header-symbol" :size="38" :stroke-width="1.2" />
   </header>
@@ -268,22 +266,17 @@ onMounted(loadMeta)
     <button type="button" class="text-button" @click="platforms.length ? fetchBoard(true) : loadMeta()">重试</button>
   </div>
 
-  <div v-if="loading && !data" class="ranking-loading" role="status">
-    <LoaderCircle :size="28" class="spin" />
-    <p class="muted">正在拉取最新榜单…</p>
-  </div>
-
-  <div v-else-if="!activeBoard || !platforms.length" v-show="!error" class="empty ranking-empty">
+  <div v-if="!loading && (!activeBoard || !platforms.length)" v-show="!error" class="empty ranking-empty">
     <p>暂无可用榜单。</p>
     <button type="button" class="secondary" @click="loadMeta">重新加载目录</button>
   </div>
-  <div v-else-if="!filteredItems.length" v-show="!error || !!data" class="empty ranking-empty">
+  <div v-else-if="!loading && !filteredItems.length" v-show="!error || !!data" class="empty ranking-empty">
     <Sparkles :size="36" />
     <p class="muted">{{ filterText ? '当前筛选条件下没有匹配书籍。' : '暂无榜单数据，请点击刷新重试。' }}</p>
     <button v-if="filterText" class="secondary" type="button" @click="clearFilter">清除筛选</button>
   </div>
 
-  <section v-else class="ranking-grid" :class="{ 'is-loading': loading }">
+  <section v-else-if="filteredItems.length" class="ranking-grid">
     <article
       v-for="item in filteredItems"
       :key="`${activePlatform}:${activeBoard}:${item.rank}:${item.title}`"
@@ -519,7 +512,6 @@ onMounted(loadMeta)
   margin-bottom: 16px;
 }
 
-.ranking-loading,
 .ranking-empty {
   display: flex;
   flex-direction: column;
@@ -536,12 +528,6 @@ onMounted(loadMeta)
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
-  transition: opacity 0.15s ease;
-}
-
-.ranking-grid.is-loading {
-  opacity: 0.55;
-  pointer-events: none;
 }
 
 .ranking-card {

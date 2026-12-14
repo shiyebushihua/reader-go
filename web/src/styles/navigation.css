@@ -105,11 +105,11 @@
     font-size: 12px;
     line-height: 1.3;
     border-radius: var(--radius-md);
-    transition: color var(--transition-fast), background-color var(--transition-fast);
+    touch-action: manipulation;
+    transition: none;
   }
-  .bottom-nav a[aria-current], .bottom-nav a:hover { color: var(--accent); font-weight: 600; }
+  .bottom-nav a[aria-current] { color: var(--accent); font-weight: 600; }
   .bottom-nav a[aria-current] svg { stroke-width: 2.5; }
-  .bottom-nav a:active { background: var(--accent-light); }
   .bottom-nav + .main-content { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
   html:has(.bottom-nav) { scroll-padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
   .main-content :is(input:not([type=checkbox], [type=radio]), select, textarea) { font-size: 16px; }

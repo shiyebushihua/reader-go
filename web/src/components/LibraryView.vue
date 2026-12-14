@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, onActivated, onDeactivated, nextTick } from 'vue'
 import AppearanceControl from './AppearanceControl.vue'
 import ResumeCard from './ResumeCard.vue'
 import { query, group, sort, viewMode, density, page, pageSize, status, anchor, continuous } from '../stores/shelfView'
@@ -67,7 +67,7 @@ async function restore() {
     page.value = continuous.value ? Math.max(page.value, target) : target
   }
   await nextTick()
-  if (!shelf.value) return
+  if (!shelf.value?.isConnected || cacheOpen.value) return
   const item = [...shelf.value.querySelectorAll<HTMLElement>('[data-book]')].find(el => el.dataset.book === anchor.id)
   window.scrollTo(0, item ? scrollY + item.getBoundingClientRect().top - anchor.offset : anchor.y)
 }
@@ -274,24 +274,33 @@ async function removeBooks(targets: Book[]) {
   }
 }
 
-onMounted(() => {
-  if (props.importMode) return
+let attached = false
+function attach() {
+  if (props.importMode || attached) return
+  attached = true
   syncCache()
   window.addEventListener('hashchange', syncCache)
   document.addEventListener('click', closeMenu)
   document.addEventListener('focusin', closeMenu)
   window.addEventListener('before-route-change', remember)
   void restore()
-  const initial = window.scrollY
-  load().then(() => { if (Math.abs(window.scrollY - initial) < 2) void restore() })
-})
-onUnmounted(() => {
+  void load()
+}
+function detach() {
+  attached = false
+  menu.value = ''
+  cacheOpen.value = false
+  finishManaging()
   cancelHold()
   window.removeEventListener('before-route-change', remember)
   window.removeEventListener('hashchange', syncCache)
   document.removeEventListener('click', closeMenu)
   document.removeEventListener('focusin', closeMenu)
-})
+}
+onMounted(attach)
+onActivated(attach)
+onDeactivated(detach)
+onUnmounted(detach)
 </script>
 
 <template>
