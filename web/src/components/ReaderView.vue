@@ -58,6 +58,8 @@ import { showConfirm } from '../confirm'
 import { discard, pending, stage, upload, uploading } from '../progressQueue'
 import { capture, anchorTarget, type Anchor } from '../composables/reader/anchor'
 import { useChapterWindow } from '../composables/reader/useChapterWindow'
+import { dark } from '../appearance'
+import { isControl, useReaderFocus } from '../composables/reader/useReaderFocus'
 
 interface ExtendedReaderPrefs {
   theme: string
@@ -74,6 +76,10 @@ interface ExtendedReaderPrefs {
   letterSpacing?: number
   wakeLock?: boolean
   chineseMode?: 'original' | 'simplified' | 'traditional'
+  followGlobal: boolean
+  tapMode: 'standard' | 'left' | 'right' | 'off'
+  continuous: boolean
+  autoHide: boolean
 }
 
 const props = defineProps<{ userId: string; bookId: string; initialChapter?: string }>()
@@ -167,6 +173,10 @@ async function refreshCachedChapterIds() {
 
 // Configurable Reading Parameters
 const prefs = reactive<ExtendedReaderPrefs>({
+  followGlobal: true,
+  tapMode: 'standard',
+  continuous: false,
+  autoHide: true,
   theme: 'sepia',
   fontFamily: 'wenkai',
   fontSize: 19,
@@ -212,6 +222,18 @@ const speedDurations: Record<string, string> = {
 }
 
 const isNightMode = computed(() => prefs.theme === 'midnight' || prefs.theme === 'twilight')
+const schemes = [
+  { name: '紧凑', fontSize: 17, lineHeight: 1.6, paraSpacing: 0.6, letterSpacing: 0, width: 880 },
+  { name: '舒展', fontSize: 20, lineHeight: 1.9, paraSpacing: 1, letterSpacing: 0.5, width: 760 },
+  { name: '大字', fontSize: 26, lineHeight: 1.8, paraSpacing: 1, letterSpacing: 1, width: 820 }
+]
+function applyScheme({fontSize, lineHeight, paraSpacing, letterSpacing, width}: typeof schemes[number]) {
+  Object.assign(prefs, {fontSize, lineHeight, paraSpacing, letterSpacing, width, adaptiveWidth: false})
+}
+const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+const reduced = ref(motionQuery.matches)
+const noMotion = computed(() => reduced.value || prefs.transitionSpeed === 'off')
+function updateMotion() { reduced.value = motionQuery.matches }
 
 const currentFont = computed(() => {
   const f = fonts.find(item => item.id === prefs.fontFamily)
@@ -230,7 +252,8 @@ const currentChapterName = computed(() => {
   return convertText(raw)
 })
 const toc = computed(() => {
-  const list = chapters.value.filter(c => c.title.toLowerCase().includes(tocQuery.value.toLowerCase()))
+  const term = tocQuery.value.trim().toLowerCase()
+  const list = chapters.value.filter(c => String(c.index + 1) === term || c.title.toLowerCase().includes(term) || convertText(c.title).toLowerCase().includes(term))
   return tocReversed.value ? [...list].reverse() : list
 })
 
@@ -325,23 +348,34 @@ const ttsRate = ref(1.0)
 let speechUtterance: SpeechSynthesisUtterance | null = null
 
 function initTts() {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+  if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) {
     notice.value = '当前浏览器不支持语音朗读 (Web Speech API)'
     setTimeout(() => { notice.value = '' }, 3000)
     return false
   }
   return true
 }
+function cancelSpeech() {
+  if (!speechUtterance) return
+  speechUtterance.onend = speechUtterance.onerror = null
+  speechUtterance = null
+  window.speechSynthesis.cancel()
+}
+function readHere() {
+  if (ttsActive.value) return stopTts()
+  startTts(scroller.value ? capture(scroller.value)?.paragraph : 0)
+}
 function speakCurrentParagraph() {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
-  window.speechSynthesis.cancel()
+  cancelSpeech()
   if (!ttsActive.value || !ttsPlaying.value) return
   if (ttsIndex.value >= paragraphs.value.length) {
     if (index.value < chapters.value.length - 1) {
       notice.value = '本章朗读完毕，正在载入下一章…'
       setTimeout(() => { notice.value = '' }, 2500)
-      openChapter(chapters.value[index.value + 1].id).then(ok => {
-        if (!ok || !active) return stopTts()
+      openChapter(chapters.value[index.value + 1].id, 0, true, true).then(ok => {
+        if (!ttsActive.value) return
+        if (!ok || !active || !paragraphs.value.length) return stopTts()
         ttsIndex.value = 0
         speakCurrentParagraph()
       })
@@ -358,17 +392,21 @@ function speakCurrentParagraph() {
     return
   }
   speechUtterance = new SpeechSynthesisUtterance(text)
+  const utterance = speechUtterance
   speechUtterance.rate = ttsRate.value
   speechUtterance.lang = 'zh-CN'
   speechUtterance.onend = () => {
+    if (speechUtterance !== utterance) return
     if (ttsActive.value && ttsPlaying.value) {
       ttsIndex.value++
       speakCurrentParagraph()
     }
   }
   speechUtterance.onerror = (e) => {
+    if (speechUtterance !== utterance) return
     if (e.error !== 'canceled' && e.error !== 'interrupted') {
       ttsPlaying.value = false
+      notice.value = '朗读失败，请检查设备语音服务后重试。'
     }
   }
   window.speechSynthesis.speak(speechUtterance)
@@ -382,9 +420,7 @@ function startTts(fromIndex = 0) {
   speakCurrentParagraph()
 }
 function pauseTts() {
-  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    window.speechSynthesis.cancel()
-  }
+  cancelSpeech()
   ttsPlaying.value = false
 }
 function resumeTts() {
@@ -392,9 +428,8 @@ function resumeTts() {
   speakCurrentParagraph()
 }
 function stopTts() {
-  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    window.speechSynthesis.cancel()
-  }
+  cancelSpeech()
+  if (document.activeElement?.closest('.reader-tts-capsule')) scroller.value?.focus({preventScroll: true})
   ttsActive.value = false
   ttsPlaying.value = false
   ttsIndex.value = 0
@@ -418,6 +453,7 @@ function setTtsRate(rate: number) {
 
 // Feature: Batch Offline Chapter Caching
 const cacheModalOpen = ref(false)
+const { reader, overlay, handleOverlay } = useReaderFocus(scroller, showControls, panel, cacheModalOpen, changeSourceOpen)
 const cachingBusy = ref(false)
 const cacheProgress = ref<{ total: number; cached: number }>({ total: 0, cached: 0 })
 
@@ -467,52 +503,49 @@ function mapThemeToBackend(themeId: string): 'light' | 'dark' | 'sepia' {
   return 'sepia'
 }
 
-// Map backend theme to frontend default theme
-function mapBackendToTheme(backendTheme: string): string {
-  if (backendTheme === 'dark') return 'midnight'
-  if (backendTheme === 'light') return 'light'
-  return 'sepia'
+const lastNightTheme = ref('midnight')
+const nightPaper = (id: string) => id === 'midnight' || id === 'twilight'
+const dayPaper = (id: string) => !nightPaper(id) && themes.some(t => t.id === id)
+let localPrefs = false
+function syncPaper() {
+  if (prefs.followGlobal) prefs.theme = dark.value ? lastNightTheme.value : lastDayTheme.value
 }
 
-function applyMotionSpeed(speed: ExtendedReaderPrefs['transitionSpeed']) {
-  const duration = speedDurations[speed] || '240ms'
-  document.documentElement.style.setProperty('--reader-duration', duration)
-}
-
-function loadLocalPrefs() {
-  if (typeof localStorage === 'undefined') return
-  try {
-    const raw = localStorage.getItem('reader_extended_prefs')
-    if (raw) {
-      const parsed = JSON.parse(raw)
-      Object.assign(prefs, parsed)
-      if (parsed.lastDayTheme) lastDayTheme.value = parsed.lastDayTheme
+// Legacy day colors describe paper, not a deliberate opt-out of global night.
+try {
+  const parsed = JSON.parse(localStorage.getItem('reader_extended_prefs') || 'null')
+  if (parsed && typeof parsed === 'object') {
+    localPrefs = true
+    for (const key of Object.keys(prefs) as (keyof ExtendedReaderPrefs)[]) {
+      if (typeof parsed[key] === typeof prefs[key]) Object.assign(prefs, { [key]: parsed[key] })
     }
-  } catch {}
-  if (typeof document !== 'undefined') {
-    applyMotionSpeed(prefs.transitionSpeed)
+    if (dayPaper(parsed.lastDayTheme)) lastDayTheme.value = parsed.lastDayTheme
+    if (dayPaper(parsed.theme)) lastDayTheme.value = parsed.theme
+    if (nightPaper(parsed.lastNightTheme)) lastNightTheme.value = parsed.lastNightTheme
+    if (nightPaper(parsed.theme)) {
+      lastNightTheme.value = parsed.theme
+      if (parsed.followGlobal == null) prefs.followGlobal = false
+    } else if (!dayPaper(parsed.theme)) prefs.theme = lastDayTheme.value
   }
-}
-
-// Apply saved theme & typography synchronously before first paint to prevent white/theme flash
-loadLocalPrefs()
+} catch {}
+syncPaper()
+watch([dark, () => prefs.followGlobal], syncPaper, {flush: 'sync'})
 
 function saveLocalPrefs() {
+  localPrefs = true
   try {
-    const toSave = { ...prefs, lastDayTheme: lastDayTheme.value }
+    const toSave = { ...prefs, lastDayTheme: lastDayTheme.value, lastNightTheme: lastNightTheme.value }
     localStorage.setItem('reader_extended_prefs', JSON.stringify(toSave))
   } catch {}
-  applyMotionSpeed(prefs.transitionSpeed)
 }
-
+function choosePaper(theme: string) {
+  prefs.followGlobal = false
+  if (nightPaper(theme)) lastNightTheme.value = theme
+  else lastDayTheme.value = theme
+  prefs.theme = theme
+}
 function toggleNightMode() {
-  if (isNightMode.value) {
-    prefs.theme = lastDayTheme.value || 'sepia'
-  } else {
-    lastDayTheme.value = prefs.theme
-    prefs.theme = 'midnight'
-  }
-  saveLocalPrefs()
+  choosePaper(isNightMode.value ? lastDayTheme.value : lastNightTheme.value)
 }
 
 function cacheWarning() { notice.value = '本机缓存写入失败，请检查浏览器存储空间。' }
@@ -523,7 +556,6 @@ async function load() {
   await uploading(props.userId, props.bookId)?.catch(() => {})
   const local = pending(props.userId, props.bookId)
   error.value = ''
-  loadLocalPrefs()
 
   // 1. Instant local hydration: render cached book + chapter immediately without waiting for network
   let hydrated = false
@@ -561,12 +593,13 @@ async function load() {
   // 2. Non-blocking secondary metadata (bookmarks, settings, sources) — never blocks opening the book
   api<Bookmark[]>(`${path}/bookmarks`).then(m => { bookmarks.value = m || [] }).catch(() => {})
   api<Partial<Settings>>('/settings').then(s => {
-    if (s) {
+    if (s && active && !localPrefs) {
       if (s.fontSize) prefs.fontSize = s.fontSize
       if (s.lineHeight) prefs.lineHeight = s.lineHeight
       if (s.width) prefs.width = s.width
-      if (!localStorage.getItem('reader_extended_prefs') && s.theme) {
-        prefs.theme = mapBackendToTheme(s.theme)
+      if (s.theme === 'light' || s.theme === 'sepia') {
+        lastDayTheme.value = s.theme
+        syncPaper()
       }
     }
   }).catch(() => {})
@@ -664,7 +697,6 @@ async function restore(ratio: number, target?: Anchor) {
   slideAnimating = false
   position.value = Math.max(0, Math.min(1, ratio))
   await nextTick()
-  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
   if (!active || revision !== layoutRevision) return
   if (scroller.value) {
     if (prefs.pageMode === 'slide') {
@@ -679,10 +711,15 @@ async function restore(ratio: number, target?: Anchor) {
       scroller.value.scrollTop = (target && anchorTarget(scroller.value, target, false)) ?? position.value * Math.max(0, scroller.value.scrollHeight - scroller.value.clientHeight)
     }
   }
+  const restoredTop = scroller.value?.scrollTop
   requestAnimationFrame(() => {
     if (revision !== layoutRevision || !active) return
     restoring = false
-    rememberAnchor()
+    // A user scroll in the same frame as restoration must not be discarded.
+    if (prefs.pageMode === 'scroll' && scroller.value?.scrollTop !== restoredTop) onScroll()
+    // Keep the original character through consecutive reflows. The new page
+    // may start earlier; only user navigation should replace the anchor.
+    if (!target) rememberAnchor()
   })
 }
 
@@ -695,7 +732,7 @@ function scrollToSlidePage(page: number, smooth = true) {
   const scrollTarget = p * scroller.value.clientWidth
   clearTimeout(slideLockTimer)
   clearTimeout(slideSnapTimer)
-  if (smooth && prefs.transitionSpeed !== 'off') {
+  if (smooth && !noMotion.value) {
     slideAnimating = true
     scroller.value.scrollTo({ left: scrollTarget, behavior: 'smooth' })
     slideLockTimer = setTimeout(() => {
@@ -732,7 +769,8 @@ function scheduleSave() {
 }
 
 let chapterRequest = 0
-async function openChapter(chapterId: string, ratio = 0, save = true) {
+async function openChapter(chapterId: string, ratio = 0, save = true, fromSpeech = false) {
+  if (!fromSpeech && ttsActive.value) stopTts()
   const ticket = ++chapterRequest
   navigation++
   invalidate()
@@ -786,6 +824,8 @@ function onScroll() {
   const el = scroller.value
   if (prefs.pageMode === 'slide') {
     if (el.clientWidth > 0) {
+      // A scroll event from restoring the same page can arrive after the frame.
+      if (anchor && Math.abs(el.scrollLeft - slidePage.value * el.clientWidth) < 1) return
       totalSlidePages.value = Math.max(1, Math.round(el.scrollWidth / el.clientWidth))
       slidePage.value = Math.min(totalSlidePages.value - 1, Math.max(0, Math.round(el.scrollLeft / el.clientWidth)))
       position.value = totalSlidePages.value > 1 ? slidePage.value / (totalSlidePages.value - 1) : 1
@@ -802,7 +842,7 @@ function onScroll() {
   } else {
     const max = el.scrollHeight - el.clientHeight
     position.value = max > 0 ? Math.min(1, Math.max(0, el.scrollTop / max)) : 1
-    if (showControls.value && !panel.value && !changeSourceOpen.value && el.scrollTop > 60) {
+    if (prefs.autoHide && showControls.value && !overlay.value && el.scrollTop > 60 && !document.activeElement?.closest('.reader-floating-footer,.reader-floating-header')) {
       showControls.value = false
     }
   }
@@ -842,13 +882,22 @@ async function prevPage() {
       if (scroller.value.scrollTop <= 10 && index.value > 0) {
         await openChapter(chapters.value[index.value - 1].id, 1)
       } else {
-        scroller.value.scrollBy({ top: -step, behavior: 'smooth' })
+        scroller.value.scrollBy({ top: -step, behavior: noMotion.value ? 'instant' : 'smooth' })
       }
     }
   }
 }
 
 // Next Page / Action (handles edge of chapter -> next chapter: 翻页等于下一章)
+function lastLineVisible(el: HTMLElement) {
+  const last = el.querySelector('.chapter-paragraph:last-child')
+  if (!last) return false
+  const footer = el.parentElement?.querySelector('.reader-micro-status')
+    ?? el.closest('.reader')?.querySelector('.reader-floating-footer:not(.hidden)')
+  const bottom = Math.min(el.getBoundingClientRect().bottom, footer?.getBoundingClientRect().top ?? Infinity)
+  return last.getBoundingClientRect().bottom <= bottom
+}
+
 async function nextPage() {
   if (chapterLoading.value || saving.value) return
   if (prefs.pageMode === 'slide') {
@@ -862,29 +911,48 @@ async function nextPage() {
     if (scroller.value) {
       const max = scroller.value.scrollHeight - scroller.value.clientHeight
       const remaining = max - scroller.value.scrollTop
-      if (remaining <= 30 && index.value < chapters.value.length - 1) {
+      if (index.value < chapters.value.length - 1 && (remaining <= 2 || lastLineVisible(scroller.value))) {
         await openChapter(chapters.value[index.value + 1].id, 0)
       } else {
         const step = getScrollPageStep(scroller.value)
-        scroller.value.scrollBy({ top: step, behavior: 'smooth' })
+        scroller.value.scrollBy({ top: step, behavior: noMotion.value ? 'instant' : 'smooth' })
       }
     }
   }
 }
 
+// Require a fresh forward gesture at the bottom, never auto-advance after restore or scrubbing.
+let lastWheel = 0
+function atChapterEnd() {
+  const el = scroller.value
+  return prefs.continuous && prefs.pageMode === 'scroll' && el && !restoring && !overlay.value && !ttsActive.value && !chapterLoading.value && !error.value && el.scrollHeight - el.clientHeight - el.scrollTop <= 2
+}
+function onWheel(e: WheelEvent) {
+  const fresh = e.timeStamp - lastWheel > 250
+  lastWheel = e.timeStamp
+  if (fresh && !e.ctrlKey && e.deltaY > 0 && atChapterEnd()) void nextPage()
+}
+let startedAtEnd = false
 // Touch Gestures for Mobile Swipe
 function onTouchStart(e: TouchEvent) {
-  if (e.touches.length !== 1) return
+  touchStartTime = 0
+  if (e.touches.length !== 1 || isControl(e.target) || overlay.value) return
+  startedAtEnd = !!atChapterEnd()
   touchStartX = e.touches[0].clientX
   touchStartY = e.touches[0].clientY
   touchStartTime = Date.now()
 }
 
 function onTouchEnd(e: TouchEvent) {
-  if (e.changedTouches.length !== 1) return
+  if (!touchStartTime || e.touches.length || e.changedTouches.length !== 1 || window.getSelection()?.toString().trim()) return
   const deltaX = e.changedTouches[0].clientX - touchStartX
   const deltaY = e.changedTouches[0].clientY - touchStartY
   const duration = Date.now() - touchStartTime
+  touchStartTime = 0
+  if (startedAtEnd && deltaY < -64 && Math.abs(deltaX) < -deltaY && atChapterEnd()) {
+    void nextPage()
+    return
+  }
 
   // Horizontal swipe gesture detection
   if (Math.abs(deltaX) > 30 && Math.abs(deltaX) > Math.abs(deltaY) * 1.2 && duration < 1200) {
@@ -903,33 +971,16 @@ function onReaderBodyClick(e: MouseEvent) {
   if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) {
     return
   }
-  const target = e.target as HTMLElement
-  if (target.closest('button, a, input, select, textarea, .reader-floating-header, .reader-floating-footer, .reader-drawer, .chapter-navigation, .modal-backdrop, .modal-card, .drawer-drag-bar')) {
-    return
+  if (overlay.value || isControl(e.target)) return
+  const box = scroller.value!.getBoundingClientRect()
+  const x = (e.clientX - box.left) / box.width
+  const y = (e.clientY - box.top) / box.height
+  if (prefs.tapMode === 'standard' && (x < 0.28 || x > 0.72)) {
+    return x < 0.28 ? prevPage() : nextPage()
   }
-  if (panel.value) {
-    panel.value = ''
-    return
+  if ((prefs.tapMode === 'left' && x < 0.38) || (prefs.tapMode === 'right' && x > 0.62)) {
+    return y < 0.36 ? prevPage() : nextPage()
   }
-  if (changeSourceOpen.value) {
-    changeSourceOpen.value = false
-    return
-  }
-
-  const width = window.innerWidth
-  const clickX = e.clientX
-
-  // Left 28%: Previous Page / Chapter
-  if (clickX < width * 0.28) {
-    prevPage()
-    return
-  }
-  // Right 28%: Next Page / Chapter (翻页等于下一章)
-  if (clickX > width * 0.72) {
-    nextPage()
-    return
-  }
-  // Center 44%: Toggle floating navigation bars
   showControls.value = !showControls.value
 }
 
@@ -1154,7 +1205,7 @@ async function scrollToActiveTocItem() {
   tocQuery.value = ''
   await nextTick()
   const activeBtn = document.querySelector('.reader-toc button.selected') as HTMLElement | null
-  activeBtn?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  activeBtn?.scrollIntoView({ behavior: noMotion.value ? 'instant' : 'smooth', block: 'center' })
 }
 
 function toggle(value: 'toc' | 'settings' | 'bookmarks') {
@@ -1177,15 +1228,9 @@ function toggleFullscreen() {
 }
 
 function keydown(e: KeyboardEvent) {
-  const target = e.target as HTMLElement | null
-  const inInput = !!target?.closest('input, textarea, select')
-  if (e.key === 'Escape') {
-    if (panel.value) panel.value = ''
-    else if (changeSourceOpen.value) changeSourceOpen.value = false
-    else showControls.value = !showControls.value
-    return
-  }
-  if (inInput || panel.value || changeSourceOpen.value) return
+  if (handleOverlay(e) || isControl(e.target) || !content.value || loading.value) return
+  if (e.target !== document.body && e.target !== scroller.value && e.target !== document.documentElement) return
+  if (window.getSelection()?.toString().trim()) return
   if (e.key === 'ArrowLeft' || e.key === 'PageUp' || (prefs.pageMode === 'slide' && e.key === 'ArrowUp')) {
     e.preventDefault()
     prevPage()
@@ -1212,7 +1257,7 @@ function adjustLineHeight(delta: number) {
 
 function adjustParaSpacing(delta: number) {
   const next = Math.round((prefs.paraSpacing + delta) * 10) / 10
-  prefs.paraSpacing = Math.min(2.5, Math.max(0.4, next))
+  prefs.paraSpacing = Math.min(2.4, Math.max(0.4, next))
   saveLocalPrefs()
 }
 
@@ -1240,7 +1285,7 @@ watch(
 )
 
 watch(
-  () => prefs.theme,
+  () => [prefs.theme, prefs.followGlobal, prefs.tapMode, prefs.continuous, prefs.autoHide, prefs.transitionSpeed],
   () => {
     saveLocalPrefs()
   }
@@ -1256,6 +1301,7 @@ function onFullscreenChange() {
 }
 
 onMounted(() => {
+  motionQuery.addEventListener?.('change', updateMotion)
   load()
   updateStatusInfo()
   clockTimer = setInterval(updateStatusInfo, 30000)
@@ -1275,6 +1321,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  motionQuery.removeEventListener?.('change', updateMotion)
   active = false
   clearTimeout(anchorTimer)
   invalidate()
@@ -1301,6 +1348,9 @@ defineExpose({canLeave})
 
 <template>
   <div
+    ref="reader"
+    :data-motion="noMotion ? 'off' : 'on'"
+    :data-controls="showControls"
     :class="['reader', `theme-${prefs.theme}`, { 'is-night': isNightMode, 'adaptive-mode': prefs.adaptiveWidth }]"
     :style="{
       '--reader-para-spacing': `${prefs.paraSpacing}em`,
@@ -1311,7 +1361,7 @@ defineExpose({canLeave})
     }"
   >
     <!-- Top Floating Capsule Header -->
-    <header :class="['reader-floating-header', { hidden: !showControls && !panel && !changeSourceOpen }]">
+    <header class="reader-floating-header" :class="{ hidden: !showControls || overlay }" :inert="!showControls || !!overlay">
       <div class="reader-header-left">
         <a class="reader-header-back" href="#/library" title="返回书架">
           <ArrowLeft :size="16" />
@@ -1388,7 +1438,7 @@ defineExpose({canLeave})
         <button
           class="desktop-only"
           :class="{ selected: ttsActive }"
-          @click="ttsActive ? stopTts() : startTts(0)"
+          @click="readHere" :disabled="!paragraphs.length || chapterLoading" :aria-pressed="ttsActive"
           aria-label="听书朗读"
           title="听书"
         >
@@ -1454,15 +1504,13 @@ defineExpose({canLeave})
     <!-- Main Reading Body Canvas with Touch Gestures & 3-Area Click -->
     <div
       class="reader-body"
-      @click="onReaderBodyClick"
-      @touchstart.passive="onTouchStart"
-      @touchend.passive="onTouchEnd"
+      :aria-busy="loading || chapterLoading"
     >
       <!-- Backdrop for Drawers -->
       <div v-if="panel" class="reader-backdrop" @click="panel = ''"></div>
 
       <!-- Rounded Slide-In Drawer Panels (Native Bottom Sheet on Mobile) -->
-      <aside v-if="panel" class="reader-drawer" :class="{ 'is-toc': panel === 'toc' }" :aria-label="panel === 'toc' ? '章节目录' : panel === 'settings' ? '阅读设置' : '我的书签'">
+      <aside v-if="panel" class="reader-drawer" role="dialog" aria-modal="true" tabindex="-1" :class="{ 'is-toc': panel === 'toc' }" :aria-label="panel === 'toc' ? '章节目录' : panel === 'settings' ? '阅读设置' : '我的书签'">
         <div class="drawer-drag-bar" aria-hidden="true" @click="panel = ''"></div>
         <div class="drawer-header">
           <h2>{{ panel === 'toc' ? '目录' : panel === 'settings' ? '设置' : '书签' }}</h2>
@@ -1472,7 +1520,7 @@ defineExpose({canLeave})
           <!-- 1. TOC Panel -->
           <template v-if="panel === 'toc'">
             <div class="reader-toc-toolbar">
-              <input v-model="tocQuery" placeholder="搜索章节名称…" aria-label="搜索章节" />
+              <input v-model="tocQuery" type="search" placeholder="搜索章节名称或序号…" aria-label="搜索章节" />
               <div class="reader-toc-actions">
                 <button
                   type="button"
@@ -1499,11 +1547,12 @@ defineExpose({canLeave})
                 v-for="chapter in toc"
                 :key="chapter.id"
                 :class="{ selected: content?.id === chapter.id }"
+                :aria-current="content?.id === chapter.id ? 'true' : undefined"
                 :disabled="chapterLoading || saving"
                 @click="openChapter(chapter.id)"
               >
                 <small>{{ chapter.index + 1 }}</small>
-                <span>{{ chapter.title }}</span>
+                <span>{{ convertText(chapter.title) }}</span>
                 <span v-if="cachedChapterIds.has(chapter.id)" class="toc-cached-badge">已缓存</span>
                 <Check v-if="content?.id === chapter.id" :size="14" style="margin-left: auto;" />
               </button>
@@ -1518,6 +1567,7 @@ defineExpose({canLeave})
               <button
                 type="button"
                 :class="['tab-btn', { active: settingsActiveTab === 'prefs' }]"
+                :aria-pressed="settingsActiveTab === 'prefs'"
                 @click="settingsActiveTab = 'prefs'"
               >
                 排版与操作
@@ -1525,6 +1575,7 @@ defineExpose({canLeave})
               <button
                 type="button"
                 :class="['tab-btn', { active: settingsActiveTab === 'purify' }]"
+                :aria-pressed="settingsActiveTab === 'purify'"
                 @click="settingsActiveTab = 'purify'"
               >
                 净化规则 ({{ purifyRules.filter(r => r.enabled).length }}/{{ purifyRules.length }})
@@ -1538,10 +1589,10 @@ defineExpose({canLeave})
                 <button
                   type="button"
                   class="button secondary"
-                  @click="panel = ''; ttsActive ? stopTts() : startTts(0)"
+                  @click="panel = ''; readHere()" :disabled="!paragraphs.length || chapterLoading"
                 >
                   <Headphones :size="15" />
-                  <span>{{ ttsActive ? '关闭听书' : '听书朗读' }}</span>
+                  <span>{{ ttsActive ? '关闭听书' : '从此处听' }}</span>
                 </button>
                 <button
                   type="button"
@@ -1568,7 +1619,13 @@ defineExpose({canLeave})
                 <Sparkles :size="12" />
                 <span>排版实时预览</span>
               </div>
-              
+              <p>{{ paragraphs[anchor?.paragraph ?? 0]?.slice(0, 36) || '山间一夜雨，树杪百重泉。' }}</p>
+            </div>
+            <div class="reader-schemes" role="group" aria-label="阅读方案">
+              <button type="button" v-for="s in schemes" :key="s.name" @click="applyScheme(s)"
+                :aria-pressed="!prefs.adaptiveWidth && s.fontSize === prefs.fontSize && s.lineHeight === prefs.lineHeight && s.width === prefs.width && s.letterSpacing === prefs.letterSpacing && s.paraSpacing === prefs.paraSpacing">
+                {{ s.name }} · {{ s.fontSize }}
+              </button>
             </div>
 
             <!-- 第一层：高频排版核心调节 (常驻) -->
@@ -1577,12 +1634,12 @@ defineExpose({canLeave})
               <div class="setting-header">
                 <span>字号</span>
                 <div class="setting-stepper">
-                  <button type="button" class="stepper-btn" @click="adjustFontSize(-1)">−</button>
+                  <button type="button" class="stepper-btn" aria-label="减小字号" @click="adjustFontSize(-1)">−</button>
                   <span style="font-weight: 600; min-width: 48px; text-align: center;">{{ prefs.fontSize }}px</span>
-                  <button type="button" class="stepper-btn" @click="adjustFontSize(1)">+</button>
+                  <button type="button" class="stepper-btn" aria-label="增大字号" @click="adjustFontSize(1)">+</button>
                 </div>
               </div>
-              <input v-model.number="prefs.fontSize" type="range" :min="settingLimits.fontSize.min" :max="settingLimits.fontSize.max" step="1" />
+              <input v-model.number="prefs.fontSize" type="range" aria-label="字号" :aria-valuetext="`${prefs.fontSize} 像素`" :min="settingLimits.fontSize.min" :max="settingLimits.fontSize.max" step="1" />
             </div>
 
             <!-- Line Height -->
@@ -1590,12 +1647,12 @@ defineExpose({canLeave})
               <div class="setting-header">
                 <span>行距</span>
                 <div class="setting-stepper">
-                  <button type="button" class="stepper-btn" @click="adjustLineHeight(-0.1)">−</button>
+                  <button type="button" class="stepper-btn" aria-label="减小行高" @click="adjustLineHeight(-0.1)">−</button>
                   <span style="font-weight: 600; min-width: 48px; text-align: center;">{{ prefs.lineHeight }}x</span>
-                  <button type="button" class="stepper-btn" @click="adjustLineHeight(0.1)">+</button>
+                  <button type="button" class="stepper-btn" aria-label="增大行高" @click="adjustLineHeight(0.1)">+</button>
                 </div>
               </div>
-              <input v-model.number="prefs.lineHeight" type="range" :min="settingLimits.lineHeight.min" :max="settingLimits.lineHeight.max" step="0.1" />
+              <input v-model.number="prefs.lineHeight" type="range" aria-label="行高" :aria-valuetext="`${prefs.lineHeight} 倍`" :min="settingLimits.lineHeight.min" :max="settingLimits.lineHeight.max" step="0.1" />
             </div>
 
             <!-- Page Navigation Mode Selection -->
@@ -1608,6 +1665,7 @@ defineExpose({canLeave})
                 type="button"
                 :class="['mode-tab-btn', { active: prefs.pageMode === 'slide' }]"
                 @click="prefs.pageMode = 'slide'"
+                :aria-pressed="prefs.pageMode === 'slide'"
               >
                 <Columns :size="16" />
                 <div class="mode-text">
@@ -1619,6 +1677,7 @@ defineExpose({canLeave})
                 type="button"
                 :class="['mode-tab-btn', { active: prefs.pageMode === 'scroll' }]"
                 @click="prefs.pageMode = 'scroll'"
+                :aria-pressed="prefs.pageMode === 'scroll'"
               >
                 <Scroll :size="16" />
                 <div class="mode-text">
@@ -1628,22 +1687,32 @@ defineExpose({canLeave})
               </button>
             </div>
 
+            <label class="reader-option">点击翻页
+              <select v-model="prefs.tapMode">
+                <option value="standard">左右两侧</option><option value="left">左手单侧</option>
+                <option value="right">右手单侧</option><option value="off">关闭</option>
+              </select>
+            </label>
+            <small class="muted">{{ prefs.tapMode === 'standard' ? '左侧上一页，右侧下一页。' : prefs.tapMode === 'off' ? '点击仅切换工具栏。' : '单手侧上方上一页，下方下一页。' }} 点中央或按 Esc 切换工具栏。</small>
+            <label class="reader-option" v-if="prefs.pageMode === 'scroll'">连续阅读 · 章末再上滑进入下一章<input type="checkbox" v-model="prefs.continuous" /></label>
+            <label class="reader-option">滚动时自动隐藏工具栏<input type="checkbox" v-model="prefs.autoHide" /></label>
             <!-- Theme Color Swatches -->
             <div class="settings-section-title">
               <Palette :size="13" style="display: inline; margin-right: 4px;" />
               背景
             </div>
+            <label class="reader-option">跟随全局明暗<input type="checkbox" v-model="prefs.followGlobal" /></label>
             <div class="theme-swatches">
-              <div
+              <button type="button" :aria-pressed="prefs.theme === t.id"
                 v-for="t in themes"
                 :key="t.id"
                 :class="['theme-swatch', { selected: prefs.theme === t.id }]"
-                @click="prefs.theme = t.id"
+                @click="choosePaper(t.id)"
                 :title="t.desc"
               >
                 <div class="swatch-circle" :style="{ background: t.bg, borderColor: t.border }"></div>
                 <span>{{ t.name }}</span>
-              </div>
+              </button>
             </div>
 
             <!-- 第二层：字体选择与简繁转换 -->
@@ -1652,7 +1721,7 @@ defineExpose({canLeave})
               字体
             </div>
             <div class="font-picker">
-              <div
+              <button type="button" :aria-pressed="prefs.fontFamily === f.id"
                 v-for="f in fonts"
                 :key="f.id"
                 :class="['font-option', { selected: prefs.fontFamily === f.id }]"
@@ -1662,7 +1731,7 @@ defineExpose({canLeave})
               >
                 <strong>{{ f.name }}</strong>
                 
-              </div>
+              </button>
             </div>
 
             <!-- Chinese Simplified / Traditional Switch -->
@@ -1709,6 +1778,7 @@ defineExpose({canLeave})
               class="advanced-prefs-toggle"
               :class="{ open: showAdvancedPrefs }"
               @click="showAdvancedPrefs = !showAdvancedPrefs"
+              :aria-expanded="showAdvancedPrefs"
             >
               <div class="toggle-title">
                 <Sliders :size="14" />
@@ -1724,12 +1794,12 @@ defineExpose({canLeave})
                 <div class="setting-header">
                   <span>段落间距</span>
                   <div class="setting-stepper">
-                    <button type="button" class="stepper-btn" @click="adjustParaSpacing(-0.2)">−</button>
+                    <button type="button" class="stepper-btn" aria-label="减小段距" @click="adjustParaSpacing(-0.2)">−</button>
                     <span style="font-weight: 600; min-width: 48px; text-align: center;">{{ prefs.paraSpacing }}em</span>
-                    <button type="button" class="stepper-btn" @click="adjustParaSpacing(0.2)">+</button>
+                    <button type="button" class="stepper-btn" aria-label="增大段距" @click="adjustParaSpacing(0.2)">+</button>
                   </div>
                 </div>
-                <input v-model.number="prefs.paraSpacing" type="range" min="0.4" max="2.4" step="0.1" />
+                <input v-model.number="prefs.paraSpacing" type="range" aria-label="段距" :aria-valuetext="`${prefs.paraSpacing} 倍字号`" min="0.4" max="2.4" step="0.05" />
               </div>
 
               <!-- Letter Spacing -->
@@ -1737,12 +1807,12 @@ defineExpose({canLeave})
                 <div class="setting-header">
                   <span>字间微距</span>
                   <div class="setting-stepper">
-                    <button type="button" class="stepper-btn" @click="adjustLetterSpacing(-0.2)">−</button>
+                    <button type="button" class="stepper-btn" aria-label="减小字距" @click="adjustLetterSpacing(-0.2)">−</button>
                     <span style="font-weight: 600; min-width: 48px; text-align: center;">{{ prefs.letterSpacing || 0 }}px</span>
-                    <button type="button" class="stepper-btn" @click="adjustLetterSpacing(0.2)">+</button>
+                    <button type="button" class="stepper-btn" aria-label="增大字距" @click="adjustLetterSpacing(0.2)">+</button>
                   </div>
                 </div>
-                <input v-model.number="prefs.letterSpacing" type="range" min="0" max="3" step="0.1" />
+                <input v-model.number="prefs.letterSpacing" type="range" aria-label="字距" :aria-valuetext="`${prefs.letterSpacing} 像素`" min="0" max="3" step="0.1" />
               </div>
 
               <!-- First Line Indent & WakeLock Toggles -->
@@ -1750,14 +1820,14 @@ defineExpose({canLeave})
                 <div>
                   <strong>首行缩进</strong>
                 </div>
-                <input type="checkbox" :checked="prefs.indent" @click.stop="prefs.indent = !prefs.indent" />
+                <input type="checkbox" aria-label="首行缩进" v-model="prefs.indent" @click.stop />
               </div>
 
               <div class="toggle-option-card" @click="prefs.wakeLock = !prefs.wakeLock; prefs.wakeLock ? requestWakeLock() : releaseWakeLock()">
                 <div>
                   <strong>屏幕常亮</strong>
                 </div>
-                <input type="checkbox" :checked="prefs.wakeLock" @click.stop="prefs.wakeLock = !prefs.wakeLock; prefs.wakeLock ? requestWakeLock() : releaseWakeLock()" />
+                <input type="checkbox" aria-label="屏幕常亮" :checked="prefs.wakeLock" @click.stop="prefs.wakeLock = !prefs.wakeLock; prefs.wakeLock ? requestWakeLock() : releaseWakeLock()" />
               </div>
 
               <!-- Mobile / Responsive Viewport Mode -->
@@ -1765,7 +1835,7 @@ defineExpose({canLeave})
                 <div class="toggle-info">
                   <strong>自适应宽度</strong>
                 </div>
-                <input type="checkbox" :checked="prefs.adaptiveWidth" @click.stop="prefs.adaptiveWidth = !prefs.adaptiveWidth" />
+                <input type="checkbox" aria-label="自适应宽度" v-model="prefs.adaptiveWidth" @click.stop />
               </div>
 
               <!-- Reading Width -->
@@ -1774,7 +1844,7 @@ defineExpose({canLeave})
                   <span>版心宽度</span>
                   <span style="font-weight: 600;">{{ prefs.width }}px</span>
                 </div>
-                <input v-model.number="prefs.width" type="range" :min="settingLimits.width.min" :max="settingLimits.width.max" step="20" />
+                <input v-model.number="prefs.width" type="range" aria-label="正文宽度" :aria-valuetext="`${prefs.width} 像素`" :min="settingLimits.width.min" :max="settingLimits.width.max" step="20" />
               </div>
 
               <!-- Text Alignment -->
@@ -1811,7 +1881,7 @@ defineExpose({canLeave})
                   </span>
                 </div>
                 <div class="speed-picker">
-                  <div
+                  <button type="button" :aria-pressed="prefs.transitionSpeed === s.id"
                     v-for="s in [
                       { id: 'off', label: '关闭', hint: '0ms' },
                       { id: 'fast', label: '快速', hint: '140ms' },
@@ -1824,7 +1894,7 @@ defineExpose({canLeave})
                   >
                     <strong>{{ s.label }}</strong>
                     
-                  </div>
+                  </button>
                 </div>
               </div>
             </div>
@@ -1970,7 +2040,7 @@ defineExpose({canLeave})
 
       <!-- Batch Cache Modal -->
       <div v-if="cacheModalOpen" class="modal-backdrop" @click="cacheModalOpen = false">
-        <div class="modal-card" style="max-width: 480px;" @click.stop>
+        <div class="modal-card" role="dialog" aria-modal="true" aria-label="离线缓存" tabindex="-1" style="max-width: 480px;" @click.stop>
           <div class="modal-header">
             <div>
               <h3>离线缓存</h3>
@@ -2050,6 +2120,12 @@ defineExpose({canLeave})
       <div
         ref="scroller"
         :class="['reading-scroll', `mode-${prefs.pageMode}`, { 'adaptive-fill': prefs.adaptiveWidth }]"
+        :inert="!!overlay"
+        role="region"
+        @click="onReaderBodyClick"
+        @touchstart.passive="onTouchStart"
+        @touchend.passive="onTouchEnd"
+        @wheel.passive="onWheel"
         tabindex="0"
         aria-label="正文"
         @scroll.passive="onScroll"
@@ -2104,6 +2180,8 @@ defineExpose({canLeave})
             </div>
           </div>
 
+          <!-- In paged mode the floating toolbar provides navigation outside the columns. -->
+          <template v-if="prefs.pageMode === 'scroll'">
           <div class="chapter-end">
             <span></span>
             本章完
@@ -2143,6 +2221,7 @@ defineExpose({canLeave})
           </div>
 
           <p v-if="index === chapters.length - 1" class="fine-print text-center" style="margin-top: 36px;">已是最后一章</p>
+          </template>
         </article>
 
         <div v-else-if="!error" class="empty" style="padding-top: 140px;">
@@ -2174,7 +2253,7 @@ defineExpose({canLeave})
     </div>
 
     <!-- Floating Bottom Control Capsule -->
-    <footer :class="['reader-floating-footer', { hidden: !showControls && !panel && !changeSourceOpen }]">
+    <footer class="reader-floating-footer" :class="{ hidden: !showControls || overlay }" :inert="!showControls || !!overlay">
       <!-- Upper: Progress scrub & Chapter jumps -->
       <div class="reader-footer-progress-row">
         <button
@@ -2182,6 +2261,7 @@ defineExpose({canLeave})
           :disabled="index <= 0 || saving"
           @click="openChapter(chapters[index - 1].id)"
           title="上一章"
+          aria-label="上一章"
         >
           <ChevronLeft :size="15" />
           <span>上一章</span>
@@ -2191,6 +2271,8 @@ defineExpose({canLeave})
           <input
             class="reader-footer-slider"
             type="range"
+            :disabled="!content || chapterLoading"
+            :aria-valuetext="`${Math.round(position * 100)}%`"
             min="0"
             max="100"
             step="1"
@@ -2206,6 +2288,7 @@ defineExpose({canLeave})
           :disabled="index >= chapters.length - 1 || saving"
           @click="openChapter(chapters[index + 1].id)"
           title="下一章"
+          aria-label="下一章"
         >
           <span>下一章</span>
           <ChevronRight :size="15" />
@@ -2278,13 +2361,13 @@ defineExpose({canLeave})
       </div>
     </footer>
     <!-- Floating TTS Audio Player Capsule -->
-    <div v-if="ttsActive" class="reader-tts-capsule">
+    <div v-if="ttsActive" class="reader-tts-capsule" :inert="!!overlay" role="group" aria-label="听书控制">
       <div class="tts-capsule-info">
         <Headphones :size="15" />
         <span>{{ ttsIndex + 1 }}/{{ paragraphs.length }}段</span>
       </div>
       <div class="tts-capsule-controls">
-        <button class="icon-button" @click="prevTtsParagraph" title="上一段" aria-label="上一段">
+        <button class="icon-button" :disabled="ttsIndex <= 0 || chapterLoading" @click="prevTtsParagraph" title="上一段" aria-label="上一段">
           <ChevronLeft :size="15" />
         </button>
         <button
@@ -2296,23 +2379,18 @@ defineExpose({canLeave})
           <Pause v-if="ttsPlaying" :size="15" />
           <Play v-else :size="15" />
         </button>
-        <button class="icon-button" @click="nextTtsParagraph" title="下一段" aria-label="下一段">
+        <button class="icon-button" :disabled="ttsIndex >= paragraphs.length - 1 || chapterLoading" @click="nextTtsParagraph" title="下一段" aria-label="下一段">
           <ChevronRight :size="15" />
         </button>
         <button class="icon-button" @click="stopTts" title="停止听书" aria-label="停止听书">
           <Square :size="13" />
         </button>
       </div>
-      <div class="tts-speed-selector">
-        <button
-          v-for="r in [0.8, 1.0, 1.2, 1.5]"
-          :key="r"
-          :class="['tts-rate-tag', { active: ttsRate === r }]"
-          @click="setTtsRate(r)"
-        >
-          {{ r }}x
-        </button>
-      </div>
+      <select aria-label="朗读速度" :value="ttsRate" @change="setTtsRate(Number(($event.target as HTMLSelectElement).value))">
+        <option v-for="r in [0.8, 1, 1.2, 1.5, 2]" :key="r" :value="r">{{ r }}×</option>
+      </select>
     </div>
   </div>
 </template>
+
+<style src="../styles/reader-access.css"></style>

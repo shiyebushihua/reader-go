@@ -1,6 +1,7 @@
 import { ref, shallowRef } from 'vue'
 import { api, message } from '../api'
 import type { Book } from '../types'
+import { offlineOnly, cachedShelf } from '../offline'
 
 // An empty response is also a usable snapshot. Share in-flight reads across remounts.
 export const books = shallowRef<Book[]>([])
@@ -34,7 +35,7 @@ export function load(manual = false) {
   if (pending) return pending
   loading.value = !loaded.value
   loadError.value = ''
-  const request = api<Book[]>('/books').then(list => {
+  const request = (offlineOnly.value ? cachedShelf() : api<Book[]>('/books')).then(list => {
     if (pending !== request) return
     books.value = list || []
     loaded.value = true

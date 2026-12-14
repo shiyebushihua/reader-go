@@ -1,5 +1,8 @@
 import { api, id } from './api'
 import type { Book, Chapter, ChapterContent } from './types'
+import { ref } from 'vue'
+import { offlineOnly } from './api'
+export { offlineOnly }
 
 export const DB_NAME = 'reader_offline_v1'
 export const DB_VERSION = 1
@@ -63,6 +66,50 @@ export interface BatchCacheResult {
 }
 
 let dbInstance: IDBDatabase | null = null
+const ownerKey = 'reader:offline-owner'
+const owner = ref('')
+function storedOwner() {
+  try { return localStorage.getItem(ownerKey) || '' } catch { return '' }
+}
+function disconnect() {
+  dbInstance?.close()
+  dbInstance = null
+  owner.value = ''
+  offlineOnly.value = false
+}
+export function clearOffline() {
+  const previous = owner.value || storedOwner()
+  disconnect()
+  try {
+    localStorage.removeItem(ownerKey)
+    if (previous) indexedDB.deleteDatabase(`${DB_NAME}:${previous}`)
+  } catch { /* Storage may be disabled. */ }
+}
+export function bindOffline(userId: string) {
+  if (storedOwner() && storedOwner() !== userId) clearOffline()
+  owner.value = userId
+  offlineOnly.value = false
+  try { localStorage.setItem(ownerKey, userId) } catch { /* session only */ }
+}
+export function restoreOffline() {
+  owner.value = storedOwner()
+  offlineOnly.value = !!owner.value
+  return owner.value
+}
+window.addEventListener('storage', e => {
+  if ((!e.key || e.key === ownerKey) && owner.value && storedOwner() !== owner.value) {
+    disconnect()
+    location.reload()
+  }
+})
+export async function cachedShelf(): Promise<Book[]> {
+  const db = await openOfflineDB()
+  return new Promise((resolve, reject) => {
+    const request = db.transaction('books').objectStore('books').getAll()
+    request.onsuccess = () => resolve(request.result.sort((a,b) => b.cachedAt - a.cachedAt))
+    request.onerror = () => reject(request.error)
+  })
+}
 
 export function openOfflineDB(): Promise<IDBDatabase> {
   if (typeof indexedDB === 'undefined') {
@@ -72,7 +119,9 @@ export function openOfflineDB(): Promise<IDBDatabase> {
     return Promise.resolve(dbInstance)
   }
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION)
+    const userId = owner.value
+    if (!userId) return reject(new Error('本机缓存尚未绑定账号'))
+    const request = indexedDB.open(`${DB_NAME}:${userId}`, DB_VERSION)
     request.onupgradeneeded = () => {
       const db = request.result
       if (!db.objectStoreNames.contains('books')) {
@@ -87,15 +136,18 @@ export function openOfflineDB(): Promise<IDBDatabase> {
       }
     }
     request.onsuccess = () => {
-      dbInstance = request.result
-      dbInstance.onclose = () => { dbInstance = null }
-      dbInstance.onversionchange = () => {
-        if (dbInstance) {
-          dbInstance.close()
-          dbInstance = null
-        }
+      const db = request.result
+      if (userId !== owner.value) {
+        db.close()
+        return reject(new Error('账号已切换'))
       }
-      resolve(dbInstance)
+      dbInstance = db
+      db.onclose = () => { if (dbInstance === db) dbInstance = null }
+      db.onversionchange = () => {
+        db.close()
+        if (dbInstance === db) dbInstance = null
+      }
+      resolve(db)
     }
     request.onerror = () => {
       reject(request.error)

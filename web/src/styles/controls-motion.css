@@ -151,11 +151,10 @@
 @keyframes viewReveal {
   from {
     opacity: 0;
-    transform: translateY(5px);
+    /* Keep shelf anchors stable while the view fades in. */
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 

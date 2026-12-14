@@ -11,6 +11,15 @@ import {
 } from 'vue'
 import { UserRound, ChevronRight, HardDrive } from 'lucide-vue-next'
 import { flushPending } from './progressQueue'
+import { bindOffline, clearOffline, restoreOffline, offlineOnly } from './offline'
+import { shellStatus, updateReady, applyUpdate } from './offlineShell'
+const localOwner = ref('')
+async function identify() {
+  const account = await api<User>('/auth/me')
+  if (account.status === 'active' && !account.mustChangePassword) await bindOffline(account.id)
+  else clearOffline()
+  user.value = account
+}
 import {
   BookOpen,
   Library,
@@ -31,6 +40,7 @@ import { api, ApiError, message } from './api'
 import type { User } from './types'
 import { usernamePattern, usernameError, passwordError } from './validation'
 import ConfirmModal from './components/ConfirmModal.vue'
+import AppearanceControl from './components/AppearanceControl.vue'
 
 function page<T extends Component>(loader: () => Promise<{ default: T }>) {
   return defineAsyncComponent<T>({
@@ -57,7 +67,7 @@ const user = ref<User | null>(null),
   error = ref(''),
   notice = ref(''),
   busy = ref(false)
-const appVersion = ref('0.0.37'),
+const appVersion = ref('0.0.38'),
   adminUnlocked = ref(sessionStorage.getItem('reader_admin_unlocked') === 'true')
 let versionClicks: number[] = []
 function onVersionClick(e?: KeyboardEvent | MouseEvent) {
@@ -89,6 +99,10 @@ const route = ref(location.hash.slice(1) || '/library'),
 const parts = computed(() => route.value.split('?')[0].split('/').filter(Boolean)),
   isReader = computed(() => parts.value[0] === 'read'),
   changingPassword = computed(() => user.value?.mustChangePassword || parts.value[0] === 'password')
+const titles: Record<string, string> = { library:'书架', read:'阅读', book:'书籍详情', search:'搜索', ranking:'榜单', profile:'我的', import:'导入书籍', admin:'管理', password:'修改密码', sources:'书源' }
+watch([parts,user,localOwner], () => {
+  document.title = user.value || localOwner.value ? `${titles[parts.value[0]] || '书架'} · 阅间` : '阅间'
+}, { immediate:true })
 let routing = false
 async function syncRoute() {
   if (routing) return
@@ -100,6 +114,7 @@ async function syncRoute() {
     setTimeout(() => (routing = false), 0)
     return
   }
+  window.dispatchEvent(new Event('before-route-change'))
   route.value = next
   error.value = ''
   notice.value = ''
@@ -146,9 +161,31 @@ watch(
   },
   { once: true }
 )
-onMounted(() => window.addEventListener('online', syncProgress))
-onUnmounted(() => window.removeEventListener('online', syncProgress))
+async function reconnect() {
+  const previous = localOwner.value
+  if (!previous) return syncProgress()
+  try {
+    const account = await api<User>('/auth/me')
+    if (localOwner.value !== previous) return
+    if (reader.value && !(await reader.value.canLeave())) return
+    if (localOwner.value !== previous) return
+    if (account.id !== previous || account.status !== 'active' || account.mustChangePassword) {
+      expired()
+      return
+    }
+    window.dispatchEvent(new Event('user-logged-out'))
+    bindOffline(account.id)
+    localOwner.value = ''
+    user.value = account
+  } catch (e) {
+    if (localOwner.value === previous && e instanceof ApiError && [401, 403].includes(e.status)) expired()
+  }
+}
+onMounted(() => window.addEventListener('online', reconnect))
+onUnmounted(() => window.removeEventListener('online', reconnect))
 function expired() {
+  clearOffline()
+  localOwner.value = ''
   user.value = null
   adminUnlocked.value = false
   sessionStorage.removeItem('reader_admin_unlocked')
@@ -156,6 +193,11 @@ function expired() {
 }
 async function initialize() {
   starting.value = true
+  if (localOwner.value) {
+    window.dispatchEvent(new Event('user-logged-out'))
+    localOwner.value = ''
+    offlineOnly.value = false
+  }
   startupError.value = ''
   try {
     const [setupRes, sys] = await Promise.all([
@@ -163,16 +205,19 @@ async function initialize() {
       api<{ version?: string }>('/system/info').catch(() => null),
     ])
     setup.value = setupRes.required
+    if (setup.value) clearOffline()
     if (sys?.version) appVersion.value = sys.version
     if (!setup.value) {
       try {
-        user.value = await api<User>('/auth/me')
+        await identify()
       } catch (e) {
+        if (e instanceof ApiError && [401, 403].includes(e.status)) clearOffline()
         if (!(e instanceof ApiError && e.status === 401)) throw e
       }
     }
   } catch (e) {
-    startupError.value = message(e)
+    if (e instanceof ApiError && e.status === 0) localOwner.value = await restoreOffline()
+    if (!localOwner.value) startupError.value = message(e)
   } finally {
     starting.value = false
   }
@@ -195,8 +240,9 @@ async function authenticate() {
       notice.value = '管理员已创建，请使用刚设置的密码登录。'
     } else {
       await api('/auth/login', 'POST', { username: username.value, password: password.value })
+      clearOffline()
       try {
-        user.value = await api<User>('/auth/me')
+        await identify()
       } catch (e) {
         if (e instanceof ApiError && e.status === 401)
           throw new Error(
@@ -219,6 +265,7 @@ async function logout() {
   error.value = ''
   try {
     await api('/auth/logout', 'POST')
+    clearOffline()
     user.value = null
     adminUnlocked.value = false
     sessionStorage.removeItem('reader_admin_unlocked')
@@ -245,7 +292,7 @@ async function changePassword() {
       currentPassword: currentPassword.value,
       newPassword: newPassword.value,
     })
-    user.value = await api<User>('/auth/me')
+    await identify()
     currentPassword.value = ''
     newPassword.value = ''
     confirmPassword.value = ''
@@ -258,6 +305,7 @@ async function changePassword() {
   }
 }
 onMounted(() => {
+  history.scrollRestoration = 'manual'
   initialize()
   window.addEventListener('hashchange', syncRoute)
   window.addEventListener('session-expired', expired)
@@ -274,6 +322,11 @@ function skipToMain() {
 </script>
 <template>
   <a class="skip-link" href="#main-content" @click.prevent="skipToMain">跳至主要内容</a>
+  <div v-if="!isReader && (updateReady || shellStatus)" class="success" role="status">
+    {{ updateReady ? '新版已就绪，关闭其他阅间页面后更新。' : shellStatus }}
+    <button v-if="updateReady" class="text-button" @click="applyUpdate">更新并刷新</button>
+    <button v-else class="text-button" @click="shellStatus = ''">关闭</button>
+  </div>
   <div v-if="starting" class="startup" role="status">
     <BookOpen :size="40" />
     <h1>阅间</h1>
@@ -288,6 +341,19 @@ function skipToMain() {
     <p class="error" role="alert">{{ startupError }}</p>
     <button class="primary" @click="initialize">重新连接</button>
   </div>
+  <main v-else-if="offlineOnly && localOwner" id="main-content" :class="isReader ? 'reader-main' : 'main-content'" tabindex="-1">
+    <ReaderView v-if="isReader && parts[1]" ref="reader" :key="parts[1]" :user-id="localOwner"
+      :book-id="parts[1]" :initial-chapter="parts[2]" />
+    <template v-else>
+      <div class="success" role="status">离线模式 · 仅本机书架与缓存正文
+        <a href="#/library">书架</a> · <a href="#/library?cache=1">本机缓存</a>
+        <button class="text-button" @click="initialize">重新连接</button>
+        <button class="text-button" @click="clearOffline(); localOwner = ''; startupError = '已清除本机阅读缓存，联网后请退出服务器会话。'">清除本机阅读缓存</button>
+      </div>
+      <BookView v-if="parts[0] === 'book' && parts[1]" :key="parts[1]" :book-id="parts[1]" />
+      <LibraryView v-else :import-mode="false" />
+    </template>
+  </main>
   <main v-else-if="!user" id="main-content" tabindex="-1" class="auth-layout">
     <section class="auth-story">
       <div class="brand-badge-container">
@@ -322,6 +388,7 @@ function skipToMain() {
     </section>
     <section class="auth-form-wrap">
       <form class="auth-form" @submit.prevent="authenticate">
+        <AppearanceControl />
         <div class="auth-form-head">
           <h2>{{ setup ? '初始化管理员' : '欢迎回来' }}</h2>
           <p class="muted">
@@ -585,6 +652,7 @@ function skipToMain() {
                 <small>{{ user.role === 'admin' ? '管理员' : '普通用户' }}</small>
               </div>
             </div>
+            <AppearanceControl expanded />
             <nav class="profile-links" aria-label="书籍管理">
               <a href="#/import">
                 <Upload />

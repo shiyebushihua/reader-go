@@ -1,29 +1,30 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue'
+import { ref, watch } from 'vue'
 import { AlertTriangle, Info } from 'lucide-vue-next'
 import { confirmState, handleConfirm } from '../confirm'
 
-function onKeyDown(e: KeyboardEvent) {
-  if (!confirmState.value.visible) return
-  if (e.key === 'Escape') {
-    e.preventDefault()
-    handleConfirm(false)
-  }
+const dialog = ref<HTMLDialogElement>()
+watch(() => confirmState.value.visible, visible => {
+  if (visible) dialog.value?.showModal()
+  else dialog.value?.close()
+}, { flush: 'post' })
+
+function cycle(event: KeyboardEvent) {
+  const actions = dialog.value?.querySelectorAll('button')
+  if (!actions?.length) return
+  event.preventDefault()
+  actions[document.activeElement === actions[0] ? 1 : 0].focus()
 }
-
-onMounted(() => {
-  window.addEventListener('keydown', onKeyDown)
-})
-
-onUnmounted(() => {
-  window.removeEventListener('keydown', onKeyDown)
-})
 </script>
 
 <template>
   <Teleport to="body">
-    <div
-      v-if="confirmState.visible"
+    <dialog
+      ref="dialog"
+      @cancel.prevent="handleConfirm(false)"
+      @keydown.tab="cycle"
+      @keydown.stop
+      aria-describedby="confirm-message"
       class="confirm-backdrop"
       role="dialog"
       aria-modal="true"
@@ -38,12 +39,13 @@ onUnmounted(() => {
           </div>
           <div class="confirm-heading">
             <h3 id="confirm-modal-title" class="confirm-title">{{ confirmState.title }}</h3>
-            <p class="confirm-message">{{ confirmState.message }}</p>
+            <p id="confirm-message" class="confirm-message">{{ confirmState.message }}</p>
           </div>
         </div>
 
         <div class="confirm-actions">
           <button
+            autofocus
             type="button"
             class="button confirm-btn-cancel"
             @click="handleConfirm(false)"
@@ -60,6 +62,6 @@ onUnmounted(() => {
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   </Teleport>
 </template>

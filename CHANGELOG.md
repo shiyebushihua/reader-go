@@ -2,7 +2,14 @@
 
 All notable changes to the Reader Go project will be documented in this file.
 
-## [v0.0.37] - Unreleased
+## [v0.0.38] - Unreleased
+
+- Redesign recent reading, preserve shelf filters and scroll position, and add density and browsing options.
+- Apply system, manual or scheduled appearance before initial render. Improve reader controls, keyboard navigation, search and rankings.
+- Preserve the reading anchor across repeated rotations and skip redundant chapter-end pages in slide and scroll modes.
+- Precache versioned static resources on HTTPS or localhost for offline startup. Account-specific caches require re-downloading books cached before this version; signing out clears the current account's local books.
+
+## [v0.0.37]
 
 - Persist offline chapter data after IndexedDB commits and retry pending reading positions on reconnect. Conflicts require a choice before overwriting cloud progress.
 - Restore text anchors across layout changes and prefetch up to two chapters according to network conditions.

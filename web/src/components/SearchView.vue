@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, onActivated, onDeactivated, computed, watch } from 'vue'
+import { ref, nextTick, onMounted, onUnmounted, onActivated, onDeactivated, computed, watch } from 'vue'
 import {
   Search,
   ArrowRight,
@@ -54,7 +54,15 @@ const adding = ref('')
 const readingKey = ref('')
 const added = ref<Record<string, string>>({})
 const searchedKeyword = ref('')
-const sourceFilter = ref<'hasBooks' | 'searching' | 'all'>('hasBooks')
+const sourceFilter = ref<'hasBooks' | 'searching' | 'failed' | 'all'>('hasBooks')
+const requestError = ref('')
+const fallbackUsed = ref(false)
+const shelfUnavailable = ref(false)
+const failed = computed(() => Object.values(sourceStatuses.value).filter(s => s.status === 'timeout' || s.status === 'error'))
+const sourceNames = computed(() => new Map(sources.value.map(s => [s.id, s.name])))
+function sourceLabel(item: SearchResult) {
+  return sourceNames.value.get(item.sourceId) || item.sourceName || item.sourceId || '在线书源'
+}
 const pendingAutoSearch = ref(false)
 
 defineOptions({ name: 'SearchView' })
@@ -79,11 +87,17 @@ function pushHistory(kw: string) {
   try { localStorage.setItem(HISTORY_KEY, JSON.stringify(next)) } catch {}
 }
 function removeHistory(kw: string) {
+  const index = searchHistory.value.indexOf(kw)
+  void nextTick(() => {
+    const buttons = document.querySelectorAll<HTMLButtonElement>('.search-history-row .history-chip-del')
+    ;(buttons[Math.min(index, buttons.length - 1)] || searchInput.value)?.focus()
+  })
   searchHistory.value = searchHistory.value.filter(item => item !== kw)
   try { localStorage.setItem(HISTORY_KEY, JSON.stringify(searchHistory.value)) } catch {}
 }
 function clearHistory() {
   searchHistory.value = []
+  searchInput.value?.focus()
   try { localStorage.removeItem(HISTORY_KEY) } catch {}
 }
 function searchFromHistory(kw: string) {
@@ -225,7 +239,8 @@ const aggregatedWorks = computed<AggregatedWork[]>(() => {
       list.push(work)
     } else {
       work.sources.push(item)
-      if (!work.latestChapter && item.latestChapter) {
+      if (added.value[key(item)] && !added.value[key(work.primarySource)]) {
+        work.primarySource = item
         work.latestChapter = item.latestChapter
       }
       if ((!work.intro || work.intro === '暂无简介。') && item.intro) {
@@ -284,34 +299,40 @@ const activeSearchingSources = computed(() => {
 
 const filteredSourceStatuses = computed(() => {
   const list = Object.values(sourceStatuses.value)
+  if (sourceFilter.value === 'failed') return failed.value
   if (sourceFilter.value === 'searching') {
-    return list.filter(s => s.status === 'searching')
+    return searching.value ? activeSearchingSources.value : []
   }
   if (sourceFilter.value === 'hasBooks') {
     const hits = list.filter(s => s.status === 'success' && s.count > 0)
-    return hits.length ? hits : list.filter(s => s.status === 'searching' || s.count > 0)
+    return hits
   }
   return list
 })
 
 const key = (r: SearchResult) => `${r.sourceId}:${r.url}`
+let shelfVersion = 0
+async function syncShelf() {
+  const version = ++shelfVersion
+  try {
+    const books = await api<Book[]>('/books')
+    if (version !== shelfVersion) return
+    const shelfMap: Record<string, string> = {}
+    for (const b of books || []) {
+      if (b.sourceId && b.url) shelfMap[`${b.sourceId}:${b.url}`] = b.id
+    }
+    added.value = shelfMap
+    shelfUnavailable.value = false
+  } catch {
+    if (version === shelfVersion) shelfUnavailable.value = true
+  }
+}
 
 async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [srcList, bookList] = await Promise.all([
-      api<Source[]>('/sources?brief=1&enabled=true'),
-      api<Book[]>('/books').catch(() => [] as Book[])
-    ])
-    sources.value = srcList || []
-    const shelfMap: Record<string, string> = {}
-    for (const b of bookList || []) {
-      if (b.sourceId && b.url) {
-        shelfMap[`${b.sourceId}:${b.url}`] = b.id
-      }
-    }
-    added.value = shelfMap
+    sources.value = await api<Source[]>('/sources?brief=1&enabled=true') || []
     applyPreset('all')
   } catch (e) {
     error.value = `加载书源列表失败：${message(e)}`
@@ -351,7 +372,23 @@ function onGroupSelectChange(e: Event) {
   }
 }
 
+const pickerDialog = ref<HTMLElement>()
+let pickerSnapshot: { ids: string[]; preset: typeof activePreset.value } | undefined
+let pickerTrigger: HTMLElement | null = null
+watch(showPickerModal, open => {
+  if (open) pickerDialog.value?.querySelector('input')?.focus()
+  else {
+    if (pickerSnapshot) {
+      selected.value = pickerSnapshot.ids
+      activePreset.value = pickerSnapshot.preset
+    }
+    if (pickerTrigger?.isConnected) pickerTrigger.focus()
+  }
+}, { flush: 'post' })
+
 function openPicker() {
+  pickerTrigger = document.activeElement as HTMLElement
+  pickerSnapshot = { ids: [...selected.value], preset: activePreset.value }
   pickerPage.value = 1
   pickerQuery.value = ''
   pickerGroup.value = selectedGroup.value || ''
@@ -392,6 +429,7 @@ function selectAllPickerSources() {
 }
 
 function confirmPicker() {
+  pickerSnapshot = undefined
   showPickerModal.value = false
 }
 
@@ -411,6 +449,15 @@ function stopSearch() {
 }
 
 function handleKeydown(e: KeyboardEvent) {
+  if (e.isComposing) return
+  if (e.key === 'Tab' && pickerDialog.value) {
+    const controls = pickerDialog.value.querySelectorAll<HTMLElement>('input,select,button:not(:disabled)')
+    const first = controls[0], last = controls[controls.length - 1]
+    if (document.activeElement === (e.shiftKey ? first : last)) {
+      e.preventDefault()
+      ;(e.shiftKey ? last : first).focus()
+    }
+  }
   if (e.key === 'Escape') {
     if (showPickerModal.value) {
       showPickerModal.value = false
@@ -425,44 +472,61 @@ function changeResultPage(p: number) {
   resultPage.value = p
   const el = document.getElementById('search-results-anchor')
   if (el) {
+    el.focus({ preventScroll: true })
     el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
   }
 }
 
-async function search() {
+function mergeResults(items: SearchResult[], kw: string) {
+  const merged = new Map(results.value.map(item => [key(item), item]))
+  for (const item of items) {
+    if (scoreResult(item, kw) > 0) merged.set(key(item), item)
+  }
+  results.value = sortResultsByRelevance([...merged.values()], kw)
+}
+
+let lastScope: string[] | undefined
+async function search(retry?: 'all' | 'failed') {
+  if (loading.value || !enabled.value.length) return
   if (searching.value) {
     if (keyword.value.trim() === searchedKeyword.value) return
     stopSearch()
   }
-  const kw = keyword.value.trim()
+  const kw = retry ? searchedKeyword.value : keyword.value.trim()
   if (!kw) return
-  pushHistory(kw)
-  if (!loading.value && activePreset.value !== 'all' && !selected.value.length) {
+  if (!retry && activePreset.value !== 'all' && !selected.value.length) {
     error.value = '当前筛选范围内没有可用书源，请切换为「全部可用源」或在书源管理中启用书源。'
     return
   }
 
-  const useAllEnabled = activePreset.value === 'all' || (loading.value && !selected.value.length)
-  const targetIds = useAllEnabled ? undefined : selected.value.slice(0, 1000)
+  if (!retry) {
+    lastScope = activePreset.value === 'all' ? undefined : selected.value.slice(0, 1000)
+    pushHistory(kw)
+    results.value = []
+    expandedWorks.value = {}
+    resultPage.value = 1
+    savedTop = 0
+  }
+  const targetIds = retry === 'failed' ? failed.value.map(s => s.id).slice(0, 1000) : lastScope
+  if (targetIds && !targetIds.length) return
+  requestError.value = ''
+  fallbackUsed.value = false
 
   searching.value = true
   stopped.value = false
   error.value = ''
   searched.value = false
-  results.value = []
-  resultPage.value = 1
   searchedKeyword.value = kw
   completedSources.value = 0
   totalSources.value = targetIds ? targetIds.length : enabled.value.length
   searchSeconds.value = 0
   sourceFilter.value = 'hasBooks'
 
-  const statuses: Record<string, SourceStatus> = {}
-  for (const sid of (targetIds || selected.value)) {
-    const s = sources.value.find(item => item.id === sid)
+  const statuses: Record<string, SourceStatus> = retry === 'failed' ? { ...sourceStatuses.value } : {}
+  for (const sid of (targetIds || enabled.value.map(s => s.id))) {
     statuses[sid] = {
       id: sid,
-      name: s?.name?.trim() || sid,
+      name: sourceNames.value.get(sid)?.trim() || sid,
       status: 'pending',
       count: 0
     }
@@ -473,10 +537,11 @@ async function search() {
   const startTime = Date.now()
   timerId = setInterval(() => {
     searchSeconds.value = Math.round(((Date.now() - startTime) / 1000) * 10) / 10
-  }, 100)
+  }, 500)
 
   const request = new AbortController()
   abortCtrl = request
+  let done = false
 
   try {
     await streamSearch(
@@ -491,7 +556,7 @@ async function search() {
         },
         onProgress: (p: StreamSearchProgress) => {
           if (request.signal.aborted) return
-          completedSources.value = p.completed
+          completedSources.value = Math.max(completedSources.value, p.completed || 0)
           currentSearchingSource.value = p.sourceName
           if (!sourceStatuses.value[p.sourceId]) {
             sourceStatuses.value[p.sourceId] = {
@@ -508,39 +573,18 @@ async function search() {
             if (p.error) target.error = p.error
           }
 
-          if (p.results && p.results.length > 0) {
-            const existingKeys = new Set(results.value.map(r => key(r)))
-            const merged = [...results.value]
-            let addedAny = false
-            for (const item of p.results) {
-              if (scoreResult(item, kw) <= 0) continue
-              const k = key(item)
-              if (!existingKeys.has(k)) {
-                merged.push(item)
-                existingKeys.add(k)
-                addedAny = true
-              }
-            }
-            if (addedAny) {
-              results.value = sortResultsByRelevance(merged, kw)
-            }
-          }
+          if (p.results?.length) mergeResults(p.results, kw)
         },
-        onDone: () => {
+        onDone: data => {
           if (request.signal.aborted) return
-
-          if (!results.value.length && totalSources.value > 0) {
-            const list = Object.values(sourceStatuses.value)
-            const timeoutCnt = list.filter(s => s.status === 'timeout').length
-            const errCnt = list.filter(s => s.status === 'error').length
-            if (timeoutCnt + errCnt > 0) {
-              error.value = `已检索 ${totalSources.value} 个书源，未找到匹配书籍（其中 ${timeoutCnt} 个超时、${errCnt} 个连接或解析失败，可在书源管理中探测清理失效书源）。`
-            }
-          }
+          done = true
+          completedSources.value = data.completed
+          totalSources.value = data.total
         }
       },
       request.signal
     )
+    if (!done && !request.signal.aborted) requestError.value = '搜索连接中断，已保留收到的结果。'
   } catch (e: any) {
     if (request.signal.aborted) {
       return
@@ -552,16 +596,15 @@ async function search() {
         timeoutSeconds: timeoutSeconds.value
       }) || []
       if (request.signal.aborted) return
-      results.value = sortResultsByRelevance(
-        fallback.filter(item => scoreResult(item, kw) > 0),
-        kw
-      )
+      mergeResults(fallback, kw)
+      fallbackUsed.value = true
     } catch (err) {
       if (request.signal.aborted) return
-      error.value = message(err)
+      requestError.value = message(err)
     }
   } finally {
     if (!request.signal.aborted) {
+      searchSeconds.value = Math.round((Date.now() - startTime) / 100) / 10
       searching.value = false
       searched.value = true
       currentSearchingSource.value = ''
@@ -575,6 +618,7 @@ async function search() {
 }
 
 async function add(result: SearchResult) {
+  if (adding.value || readingKey.value) return
   const k = key(result)
   adding.value = k
   error.value = ''
@@ -585,8 +629,9 @@ async function add(result: SearchResult) {
   }, 10000)
   try {
     const book = await api<Book>('/books/online', 'POST', result)
+    shelfVersion++
     added.value[k] = book.id
-    if (error.value.includes('正在解析')) error.value = ''
+    if (error.value === '正在加载目录…') error.value = ''
   } catch (e) {
     error.value = message(e)
   } finally {
@@ -596,6 +641,8 @@ async function add(result: SearchResult) {
 }
 
 async function readNow(result: SearchResult) {
+  if (adding.value || readingKey.value) return
+  const origin = location.hash
   const k = key(result)
   if (added.value[k]) {
     location.hash = `/read/${id(added.value[k])}`
@@ -610,9 +657,10 @@ async function readNow(result: SearchResult) {
   }, 10000)
   try {
     const book = await api<Book>('/books/online', 'POST', result)
+    shelfVersion++
     added.value[k] = book.id
-    if (error.value.includes('正在解析')) error.value = ''
-    location.hash = `/read/${id(book.id)}`
+    if (error.value === '正在加载正文…') error.value = ''
+    if (location.hash === origin && active) location.hash = `/read/${id(book.id)}`
   } catch (e) {
     error.value = message(e)
   } finally {
@@ -621,9 +669,25 @@ async function readNow(result: SearchResult) {
   }
 }
 
+let active = false
+let savedTop = 0
+let restoreFrame = 0
+let lastHash = ''
+function rememberScroll() {
+  if (!restoreFrame && location.hash.split('?')[0] === '#/search') savedTop = window.scrollY
+}
+function detachScroll() {
+  active = false
+  cancelAnimationFrame(restoreFrame)
+  restoreFrame = 0
+  window.removeEventListener('scroll', rememberScroll)
+}
 function applyHashQuery() {
   const hash = location.hash || ''
   if (hash.split('?')[0] !== '#/search') return
+  if (lastHash === hash) return
+  lastHash = hash
+  pendingAutoSearch.value = false
   const qIdx = hash.indexOf('?')
   if (qIdx < 0) return
   const params = new URLSearchParams(hash.slice(qIdx + 1))
@@ -651,17 +715,26 @@ onMounted(() => {
 
 // Cached searches keep their results and in-flight request, not global UI handlers.
 onActivated(() => {
+  active = true
+  void syncShelf()
   applyHashQuery()
+  window.addEventListener('scroll', rememberScroll, { passive: true })
+  restoreFrame = requestAnimationFrame(() => {
+    restoreFrame = 0
+    if (active) window.scrollTo({ top: savedTop, behavior: 'instant' })
+  })
   window.addEventListener('keydown', handleKeydown)
   window.addEventListener('hashchange', applyHashQuery)
 })
 onDeactivated(() => {
   window.removeEventListener('keydown', handleKeydown)
+  detachScroll()
   window.removeEventListener('hashchange', applyHashQuery)
   showPickerModal.value = false
 })
 
 onUnmounted(() => {
+  detachScroll()
   if (timerId) clearInterval(timerId)
   if (abortCtrl) abortCtrl.abort()
   window.removeEventListener('keydown', handleKeydown)
@@ -677,7 +750,7 @@ onUnmounted(() => {
     <Globe2 class="header-symbol" :size="38" :stroke-width="1.2" />
   </header>
 
-  <form role="search" class="panel search-panel" @submit.prevent="search">
+  <form role="search" class="panel search-panel" @submit.prevent="search()">
     <!-- 高对比度一体化搜书输入框（放大镜与输入框合体） -->
     <div class="search-bar-row">
       <div class="search-input-box">
@@ -689,7 +762,7 @@ onUnmounted(() => {
           ref="searchInput"
           enterkeyhint="search"
           autocomplete="off"
-          @keydown.esc="!searching && clearKeyword()"
+          @keydown.esc="!$event.isComposing && !searching && clearKeyword()"
           required
           aria-label="搜索书名或作者"
           placeholder="搜索书名或作者…"
@@ -718,7 +791,7 @@ onUnmounted(() => {
         v-else
         type="submit"
         class="primary search-main-btn"
-        :disabled="!keyword.trim() || (!loading && activePreset !== 'all' && !selected.length)"
+        :disabled="!keyword.trim() || loading || !selected.length"
       >
         <span>搜索</span>
         <ArrowRight :size="18" />
@@ -730,7 +803,7 @@ onUnmounted(() => {
       <span class="search-history-label"><Clock :size="12" /> 最近</span>
       <div class="search-history-pills">
         <span v-for="h in searchHistory" :key="h" class="history-chip">
-          <button type="button" class="history-chip-text" :title="h" @click="searchFromHistory(h)">{{ h }}</button>
+          <button type="button" class="history-chip-text" :title="h" :disabled="loading || !enabled.length" @click="searchFromHistory(h)">{{ h }}</button>
           <button type="button" class="history-chip-del" :aria-label="`删除历史 ${h}`" @click.stop="removeHistory(h)">
             <X :size="11" />
           </button>
@@ -840,6 +913,7 @@ onUnmounted(() => {
               type="button"
               :class="['scope-tab-btn', { active: timeoutSeconds === opt.val }]"
               :disabled="searching"
+              :aria-pressed="timeoutSeconds === opt.val"
               @click="timeoutSeconds = opt.val"
             >
               {{ opt.label }}
@@ -849,9 +923,11 @@ onUnmounted(() => {
       </div>
 
       <p v-if="loading" role="status" class="scope-empty-tip muted">加载中…</p>
-      <p v-else-if="!enabled.length" class="scope-empty-tip muted">
+      <p v-else-if="!enabled.length && !error" class="scope-empty-tip muted">
         暂无可用书源，请前往 <a href="#/sources" class="accent-link">书源管理</a> 导入。
       </p>
+      <p v-else-if="enabled.length && !selected.length" class="scope-empty-tip">尚未选择书源。<button type="button" class="text-button" @click="applyPreset('all')">选择全部</button></p>
+      <p v-else-if="activePreset !== 'all' && selected.length > 1000" class="scope-empty-tip">本次仅检索前 1000 个已选书源。</p>
     </div>
   </form>
 
@@ -861,11 +937,12 @@ onUnmounted(() => {
   </div>
 
   <!-- 简洁清爽的检索进度与动态面板 -->
-  <section v-if="searching || (searched && results.length > 0) || stopped" class="search-hud" aria-live="polite">
+  <p v-if="shelfUnavailable" role="status">书架同步失败，标识可能不完整。<button class="text-button" @click="syncShelf">重新同步</button></p>
+  <section v-if="searching || searched" class="search-hud">
     <div class="search-hud-header">
       <div class="search-hud-status">
         <span v-if="searching" class="search-pulse-dot"></span>
-        <Check v-else-if="!stopped" :size="18" class="hud-icon-success" />
+        <Check v-else-if="!stopped && !requestError && !failed.length" :size="18" class="hud-icon-success" />
         <AlertCircle v-else :size="18" class="hud-icon-warn" />
         <span v-if="searching">
           正在检索《<strong>{{ searchedKeyword }}</strong>》
@@ -873,14 +950,9 @@ onUnmounted(() => {
             ({{ completedSources }}/{{ totalSources }} 源 · {{ searchSeconds }}s · 已找到 {{ viewMode === "aggregated" ? aggregatedWorks.length : results.length }})
           </small>
         </span>
-        <span v-else-if="stopped">
-          已停止：找到 {{ viewMode === "aggregated" ? aggregatedWorks.length : results.length }} 条结果（{{ searchSeconds }}s）
-        </span>
-        <span v-else>
-          完成：共 {{ viewMode === "aggregated" ? aggregatedWorks.length : results.length }} 条结果（{{ searchSeconds }}s）
-        </span>
+        <span v-else role="status">{{ stopped ? '已停止' : requestError ? '未完成' : '检索结束' }} · 《{{ searchedKeyword }}》 · {{ aggregatedWorks.length }} 部作品 · {{ searchSeconds }}s</span>
       </div>
-      <div class="search-hud-actions">
+      <div v-if="!fallbackUsed" class="search-hud-actions">
         <button
           type="button"
           class="hud-expand-toggle-btn"
@@ -894,7 +966,13 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div class="stream-progress-track">
+    <p v-if="requestError" role="alert">{{ requestError }}</p>
+    <p v-if="fallbackUsed">已使用普通搜索，无法获取本次逐源状态。</p>
+    <div v-if="!searching && !fallbackUsed && (failed.length || requestError || stopped)" class="retry-row">
+      <button v-if="requestError || stopped" type="button" class="secondary" @click="search('all')">重新检索原范围</button>
+      <button v-else type="button" class="secondary" @click="search('failed')">重试失败书源 ({{ Math.min(1000, failed.length) }})</button>
+    </div>
+    <div v-if="!fallbackUsed" class="stream-progress-track" role="progressbar" aria-label="本次检索进度" :aria-valuenow="progressPercent">
       <div
         class="stream-progress-fill"
         :style="{ width: `${progressPercent}%` }"
@@ -902,10 +980,10 @@ onUnmounted(() => {
     </div>
 
     <!-- 展开后的精简书源动态卡片 -->
-    <div v-show="hudExpanded" class="search-hud-details">
+    <div v-if="hudExpanded && !fallbackUsed" class="search-hud-details">
       <div class="hud-stat-grid">
         <div class="hud-stat-card">
-          <span class="hud-stat-label">检索进度</span>
+          <span class="hud-stat-label">本次进度</span>
           <strong class="hud-stat-val">{{ completedSources }} / {{ totalSources }}</strong>
         </div>
         <div class="hud-stat-card">
@@ -929,14 +1007,15 @@ onUnmounted(() => {
           有结果 ({{ hitSourcesCount }})
         </button>
         <button
-          v-if="activeSearchingSources.length > 0"
+          v-if="searching || sourceFilter === 'searching'"
           type="button"
           :class="['filter-pill', { active: sourceFilter === 'searching' }]"
           :aria-pressed="sourceFilter === 'searching'"
           @click="sourceFilter = 'searching'"
         >
-          检索中 ({{ activeSearchingSources.length }})
+          检索中 ({{ searching ? activeSearchingSources.length : 0 }})
         </button>
+        <button type="button" :class="['filter-pill', { active: sourceFilter === 'failed' }]" :aria-pressed="sourceFilter === 'failed'" @click="sourceFilter = 'failed'">失败或超时 ({{ failed.length }})</button>
         <button
           type="button"
           :class="['filter-pill', { active: sourceFilter === 'all' }]"
@@ -947,7 +1026,7 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <div v-if="filteredSourceStatuses.length" class="stream-source-flow">
+      <div v-if="filteredSourceStatuses.length" class="stream-source-flow" tabindex="0" aria-label="书源状态列表">
         <span
           v-for="s in filteredSourceStatuses"
           :key="s.id"
@@ -957,10 +1036,12 @@ onUnmounted(() => {
             s.status === 'success' && s.count > 0 ? 'success' : 'empty'
           ]"
         >
-          <LoaderCircle v-if="s.status === 'searching'" class="spin" :size="12" />
+          <LoaderCircle v-if="searching && s.status === 'searching'" class="spin" :size="12" />
           <Check v-else-if="s.status === 'success' && s.count > 0" :size="12" />
           <span class="stream-badge-name">{{ s.name }}</span>
           <strong v-if="s.count > 0">+{{ s.count }}</strong>
+          <span v-else>{{ s.status === 'timeout' ? '超时' : s.status === 'error' ? '失败' : s.status === 'success' ? '无结果' : !searching ? '未完成' : s.status === 'pending' ? '等待' : '检索中' }}</span>
+          <span v-if="s.error">{{ s.error }}</span>
         </span>
       </div>
       <p v-else class="muted" style="font-size: 12px;">暂无符合当前筛选条件的书源。</p>
@@ -987,7 +1068,7 @@ onUnmounted(() => {
   </div>
 
   <!-- 锚点 -->
-  <div id="search-results-anchor"></div>
+  <div id="search-results-anchor" tabindex="-1"></div>
 
   <!-- 搜索结果列表（按匹配度精准排序 + 分页器） -->
   <template v-if="results.length > 0">
@@ -997,7 +1078,7 @@ onUnmounted(() => {
           搜索结果 <span class="count">{{ viewMode === 'aggregated' ? aggregatedWorks.length : results.length }}</span>
         </h2>
         <span class="muted">
-          {{ viewMode === 'aggregated' ? `共 ${aggregatedWorks.length} 部作品` : `共 ${results.length} 条结果` }}
+          {{ viewMode === 'aggregated' ? '按书名和作者合并，优先显示已加书架的来源' : '按来源分别展示' }}
         </span>
       </div>
 
@@ -1052,11 +1133,12 @@ onUnmounted(() => {
               <Sparkles :size="11" /> 精准匹配
             </span>
             <span class="tag source-count-tag">
-              {{ work.sources.length }} 个源
+              {{ work.sources.length }} 条来源
             </span>
             <span class="tag best-source-tag">
-              {{ sources.find(s => s.id === work.primarySource.sourceId)?.name || work.primarySource.sourceName || '在线书源' }}
+              {{ sourceLabel(work.primarySource) }}
             </span>
+            <span v-if="added[key(work.primarySource)]" class="added-badge">已在书架</span>
           </div>
           <h2>{{ work.title }}</h2>
           <p class="muted result-author">{{ work.author || '佚名' }}</p>
@@ -1089,7 +1171,7 @@ onUnmounted(() => {
               <button
                 type="button"
                 class="primary"
-                :disabled="adding === key(work.primarySource) || readingKey === key(work.primarySource)"
+                :disabled="!!adding || !!readingKey"
                 @click="readNow(work.primarySource)"
               >
                 <LoaderCircle v-if="readingKey === key(work.primarySource)" class="spin" :size="16" />
@@ -1099,7 +1181,7 @@ onUnmounted(() => {
               <button
                 type="button"
                 class="secondary"
-                :disabled="adding === key(work.primarySource) || readingKey === key(work.primarySource)"
+                :disabled="!!adding || !!readingKey"
                 @click="add(work.primarySource)"
               >
                 <LoaderCircle v-if="adding === key(work.primarySource)" class="spin" :size="16" />
@@ -1111,16 +1193,16 @@ onUnmounted(() => {
               type="button"
               class="button secondary toggle-sources-btn"
               @click="toggleWork(work.workKey)"
-              :aria-expanded="expandedWorks[work.workKey]"
+              :aria-expanded="!!expandedWorks[work.workKey]"
             >
-              <span>{{ expandedWorks[work.workKey] ? '收起' : `全部 ${work.sources.length} 个源` }}</span>
+              <span>{{ expandedWorks[work.workKey] ? '收起' : `查看来源 (${work.sources.length})` }}</span>
               <ChevronUp v-if="expandedWorks[work.workKey]" :size="14" />
               <ChevronDown v-else :size="14" />
             </button>
           </div>
 
           <!-- 聚合卡片内嵌各书源对比列表 -->
-          <div v-show="expandedWorks[work.workKey]" class="nested-sources-drawer">
+          <div v-if="expandedWorks[work.workKey]" class="nested-sources-drawer">
             <div class="nested-sources-header">
               <span class="nested-title">来源列表 ({{ work.sources.length }})：</span>
             </div>
@@ -1133,9 +1215,9 @@ onUnmounted(() => {
                 <div class="nested-source-info">
                   <div class="nested-source-name-wrap">
                     <strong class="nested-source-name">
-                      {{ sources.find(s => s.id === srcResult.sourceId)?.name || srcResult.sourceName || '在线书源' }}
+                      {{ sourceLabel(srcResult) }}
                     </strong>
-                    <span v-if="srcResult === work.primarySource" class="primary-badge">首选</span>
+                    <span v-if="srcResult === work.primarySource" class="primary-badge">默认</span>
                   </div>
                   <span v-if="srcResult.latestChapter" class="nested-latest-chapter" :title="srcResult.latestChapter">
                     <Clock :size="11" /> {{ srcResult.latestChapter }}
@@ -1152,7 +1234,7 @@ onUnmounted(() => {
                     <button
                       type="button"
                       class="primary small-btn"
-                      :disabled="adding === key(srcResult) || readingKey === key(srcResult)"
+                      :disabled="!!adding || !!readingKey"
                       @click="readNow(srcResult)"
                     >
                       <LoaderCircle v-if="readingKey === key(srcResult)" class="spin" :size="13" />
@@ -1162,7 +1244,7 @@ onUnmounted(() => {
                     <button
                       type="button"
                       class="secondary small-btn"
-                      :disabled="adding === key(srcResult) || readingKey === key(srcResult)"
+                      :disabled="!!adding || !!readingKey"
                       @click="add(srcResult)"
                     >
                       <LoaderCircle v-if="adding === key(srcResult)" class="spin" :size="13" />
@@ -1192,8 +1274,9 @@ onUnmounted(() => {
               <Sparkles :size="11" /> 精准匹配
             </span>
             <span class="tag">
-              {{ sources.find(s => s.id === result.sourceId)?.name || '在线书源' }}
+              {{ sourceLabel(result) }}
             </span>
+            <span v-if="added[key(result)]" class="added-badge">已在书架</span>
           </div>
           <h2>{{ result.title }}</h2>
           <p class="muted result-author">{{ result.author || '佚名' }}</p>
@@ -1226,7 +1309,7 @@ onUnmounted(() => {
               <button
                 type="button"
                 class="primary"
-                :disabled="adding === key(result) || readingKey === key(result)"
+                :disabled="!!adding || !!readingKey"
                 @click="readNow(result)"
               >
                 <LoaderCircle v-if="readingKey === key(result)" class="spin" :size="16" />
@@ -1236,7 +1319,7 @@ onUnmounted(() => {
               <button
                 type="button"
                 class="secondary"
-                :disabled="adding === key(result) || readingKey === key(result)"
+                :disabled="!!adding || !!readingKey"
                 @click="add(result)"
               >
                 <LoaderCircle v-if="adding === key(result)" class="spin" :size="16" />
@@ -1296,13 +1379,19 @@ onUnmounted(() => {
 
   <section v-else-if="searched && !searching && !error" class="empty">
     <Search :size="32" />
-    <h2>未找到与《{{ searchedKeyword }}》匹配的书籍</h2>
-    <p>未找到相关书籍。</p>
+    <h2>{{ stopped || requestError ? '检索未完成' : `未找到与《${searchedKeyword}》匹配的书籍` }}</h2>
+    <p>试试更短的书名、作者名，或扩大检索范围。</p>
+    <button type="button" class="secondary" @click="searchInput?.focus(); searchInput?.select()">修改关键词</button>
+  </section>
+  <section v-else-if="!searched && !searching && !loading && enabled.length" class="empty">
+    <Search :size="32" />
+    <h2>输入书名或作者开始搜索</h2>
+    <a href="#/ranking" class="button secondary">去榜单找书</a>
   </section>
 
   <!-- 自定义分页挑选器弹窗 (Modal) -->
   <div v-if="showPickerModal" class="modal-backdrop" @click.self="showPickerModal = false">
-    <div class="modal picker-modal panel" role="dialog" aria-modal="true" aria-labelledby="picker-modal-title">
+    <div ref="pickerDialog" class="modal picker-modal panel" role="dialog" aria-modal="true" aria-labelledby="picker-modal-title">
       <div class="modal-header">
         <div class="modal-title-wrap">
           <SlidersHorizontal :size="18" style="color: var(--accent);" />
@@ -1355,7 +1444,8 @@ onUnmounted(() => {
       </div>
 
       <div class="picker-source-grid">
-        <div
+        <p v-if="!pagedPickerSources.length">没有符合条件的书源，请调整筛选。</p>
+        <button type="button" :aria-pressed="selected.includes(s.id)"
           v-for="s in pagedPickerSources"
           :key="s.id"
           :class="['picker-source-item', { checked: selected.includes(s.id) }]"
@@ -1370,7 +1460,7 @@ onUnmounted(() => {
             <span class="picker-item-url">{{ s.url }}</span>
           </div>
           <span v-if="s.group" class="picker-item-group">{{ s.group }}</span>
-        </div>
+        </button>
       </div>
 
       <div v-if="pickerTotalPages > 1" class="picker-pagination">
@@ -1401,7 +1491,7 @@ onUnmounted(() => {
         <button type="button" class="button secondary" @click="showPickerModal = false">
           取消
         </button>
-        <button type="button" class="button primary" @click="confirmPicker">
+        <button type="button" class="button primary" :disabled="!selected.length" @click="confirmPicker">
           应用 (已选 {{ selected.length }})
         </button>
       </div>
@@ -1518,5 +1608,43 @@ onUnmounted(() => {
   .scope-group-select { max-width: 100%; }
   .search-history-pills { order: 1; flex-basis: 100%; }
   .history-clear-btn { margin-left: auto; }
+}
+.search-panel, .search-hud, .result-card, .search-result-head, .picker-modal, .empty, .error { overflow-wrap: anywhere; }
+.search-panel .search-input-box input::placeholder, .muted, .result-card .result-intro, .result-card .nested-latest-chapter,
+.search-history-row button, .search-history-label, .search-hud .hud-stat-label, .picker-modal .picker-item-url {
+  color: color-mix(in srgb, var(--ink) 40%, var(--muted)); opacity: 1;
+}
+.search-panel .scope-tab-btn.active, .search-result-head .mode-tab-btn.active, .search-hud .filter-pill.active,
+.pagination-bar .pagination-current, .search-panel .search-main-btn.primary, .result-card .primary, .picker-modal .primary {
+  background: var(--ink); color: var(--surface); border-color: var(--ink);
+}
+.result-card :is(.tag, .added-badge, .primary-badge, .exact-match-badge, .latest-chapter-tag),
+.search-panel .scope-summary-pill, .search-hud .stream-badge, .picker-modal .picker-source-item.checked {
+  color: var(--ink); background: var(--accent-light); border-color: var(--line-strong); max-width: 100%; white-space: normal;
+}
+.result-card .added-badge { background: var(--surface-hover); border-left: 3px solid var(--success); padding: 4px 8px; }
+.search-hud .stream-badge { flex-wrap: wrap; }
+.search-hud .stream-progress-fill { background: var(--accent); }
+.search-hud .hud-stat-val, .search-hud .stream-badge strong { color: var(--ink) !important; }
+.search-hud-header, .search-hud-status, .retry-row, .nested-source-row, .nested-source-actions, .pagination-controls, .picker-batch-actions { flex-wrap: wrap; min-width: 0; }
+.retry-row { display: flex; gap: 8px; margin-bottom: 8px; }
+.search-hud-status > span, .nested-source-info, .picker-item-info, .result-card-body { min-width: 0; }
+.picker-source-grid .picker-source-item { text-align: left; justify-content: flex-start; color: var(--ink); }
+.picker-source-grid .picker-item-group { max-width: 35%; white-space: normal; }
+.error { background: var(--surface); color: var(--ink); border-left: 4px solid var(--danger); }
+:is(button, a, input, select, .stream-source-flow):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.search-panel button, .result-card :is(button, a), .search-hud button, .picker-modal button, .pagination-bar button, .mode-tab-btn { min-height: 40px; }
+.search-panel .history-chip-del, .search-panel .search-clear-btn { min-width: 40px; justify-content: center; }
+@media (max-width: 600px) {
+  .picker-modal .modal-header, .picker-modal .modal-title-wrap, .picker-modal .picker-toolbar, .picker-modal .picker-pagination, .picker-modal .picker-batch-bar { flex-wrap: wrap; gap: 4px; }
+  .picker-modal .picker-source-grid { grid-template-columns: minmax(0,1fr); min-height: 120px; }
+  .picker-modal.panel { overflow-y: auto; }
+  .search-panel .search-input-box input, .picker-search-input input { font-size: 16px; }
+  .search-hud .hud-stat-grid { grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); }
+  .search-hud-status { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .search-pulse-dot, .spin, .skeleton-shimmer, .stream-progress-fill::after { animation: none; }
+  .stream-progress-fill { transition: none; }
 }
 </style>

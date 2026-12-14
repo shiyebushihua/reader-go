@@ -41,10 +41,11 @@ watch([books, revision], async ([list], _, invalidate) => {
 async function clear(rows: Entry[]) {
   if (clearing.value || !rows.length) return
   const epoch = session.value
-  clearing.value = true
   try {
     const name = rows.length === 1 ? `《${rows[0].book.title}》` : `这 ${rows.length} 本书`
     if (!await showConfirm({ title: '清理本机缓存', message: `清理${name}的本机资料、目录和正文？不会移除书架藏书或待同步进度。`, confirmText: '清理', cancelText: '取消', danger: true })) return
+    if (epoch !== session.value) return
+    clearing.value = true
     let failed = 0
     for (const { book } of rows) {
       if (epoch !== session.value) return

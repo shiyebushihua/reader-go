@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import AppearanceControl from './AppearanceControl.vue'
+import ResumeCard from './ResumeCard.vue'
+import { query, group, sort, viewMode, density, page, pageSize, status, anchor, continuous } from '../stores/shelfView'
 import {
   Plus,
   Search,
@@ -33,19 +36,53 @@ const removing = ref(false)
 const managing = ref(false)
 const selected = ref(new Set<string>())
 const menu = ref('')
+async function toggleMenu(key: string) {
+  menu.value = menu.value === key ? '' : key
+  await nextTick()
+  const options = shelf.value?.querySelector<HTMLElement>('.shelf-options')
+  if (!options) return
+  const left = options.getBoundingClientRect().left
+  if (left < 8) options.style.right = `${left - 8}px`
+}
 const cacheOpen = ref(false)
-const query = ref('')
-const group = ref('')
-const sort = ref('recent')
-const viewMode = ref<'grid' | 'list'>('grid')
 const file = ref<File | null>(null)
 const importing = ref(false)
 const dragging = ref(false)
 const imported = ref<Book | null>(null)
 
-// 分页控制
-const page = ref(1)
-const pageSize = ref(5)
+const shelf = ref<HTMLElement>()
+const optionsOpen = ref(false)
+function remember() {
+  if (cacheOpen.value || !shelf.value) return
+  const active = [...shelf.value.querySelectorAll<HTMLElement>('[data-book]')].find(el => el.getBoundingClientRect().bottom > 40)
+  anchor.y = window.scrollY
+  anchor.id = active?.dataset.book || ''
+  anchor.offset = active?.getBoundingClientRect().top || 0
+}
+async function restore() {
+  if (cacheOpen.value || !shelf.value || !anchor.y) return
+  const n = filtered.value.findIndex(book => book.id === anchor.id)
+  if (n >= 0) {
+    const target = Math.floor(n / pageSize.value) + 1
+    page.value = continuous.value ? Math.max(page.value, target) : target
+  }
+  await nextTick()
+  if (!shelf.value) return
+  const item = [...shelf.value.querySelectorAll<HTMLElement>('[data-book]')].find(el => el.dataset.book === anchor.id)
+  window.scrollTo(0, item ? scrollY + item.getBoundingClientRect().top - anchor.offset : anchor.y)
+}
+async function turn(target: number) {
+  page.value = target
+  await nextTick()
+  if (continuous.value) return
+  shelf.value?.focus({ preventScroll: true })
+  shelf.value?.scrollIntoView({ block: 'start' })
+}
+const states = [['', '全部'], ['reading', '在读'], ['new', '未读'], ['done', '读完']]
+function stateOf(book: Book) {
+  if (!book.progress) return 'new'
+  return book.progress.chapterIndex === book.chapterCount - 1 && book.progress.position >= .999 ? 'done' : 'reading'
+}
 
 function cleanAuthor(author: string): string {
   if (!author) return '佚名'
@@ -67,7 +104,7 @@ const duplicates = computed(() => {
 
 const filtered = computed(() => {
   const list = books.value.filter(
-    b => (!group.value || b.group === group.value) && `${b.title} ${b.author}`.toLowerCase().includes(query.value.toLowerCase())
+    b => (!status.value || stateOf(b) === status.value) && (!group.value || b.group === group.value) && `${b.title} ${b.author}`.toLowerCase().includes(query.value.trim().toLowerCase())
   )
   if (sort.value === 'title') {
     return [...list].sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'))
@@ -78,14 +115,14 @@ const filtered = computed(() => {
 const totalPages = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize.value)))
 const pagedBooks = computed(() => {
   const start = (page.value - 1) * pageSize.value
-  return filtered.value.slice(start, start + pageSize.value)
+  return filtered.value.slice(continuous.value ? 0 : start, start + pageSize.value)
 })
 
-watch([query, group, sort], () => {
+watch([query, group, sort, status, continuous, pageSize], () => {
   page.value = 1
 })
 
-const continuing = computed(() => books.value.find(b => b.progress))
+const recent = computed(() => books.value.filter(b => b.progress).slice(0, 5))
 
 watch(totalPages, count => { page.value = Math.min(page.value, count) })
 watch(groups, list => { if (!list.includes(group.value)) group.value = '' })
@@ -94,7 +131,7 @@ watch(books, list => {
   selected.value.forEach(key => { if (!ids.has(key)) selected.value.delete(key) })
   if (!list.length) finishManaging()
 })
-watch([query, group, sort], finishManaging)
+watch([query, group, sort, status, continuous, pageSize], finishManaging)
 
 function finishManaging() {
   managing.value = false
@@ -147,8 +184,10 @@ function closeMenu(event: Event) {
   if (!(event.target as Element)?.closest?.('.shelf-menu')) menu.value = ''
 }
 function syncCache() {
+  const closing = cacheOpen.value
   cacheOpen.value = !props.importMode && new URLSearchParams(location.hash.split('?')[1]).get('cache') === '1'
   menu.value = ''
+  if (closing && !cacheOpen.value && location.hash === '#/library') void nextTick(restore)
 }
 
 function select(f?: File) {
@@ -241,10 +280,14 @@ onMounted(() => {
   window.addEventListener('hashchange', syncCache)
   document.addEventListener('click', closeMenu)
   document.addEventListener('focusin', closeMenu)
-  load()
+  window.addEventListener('before-route-change', remember)
+  void restore()
+  const initial = window.scrollY
+  load().then(() => { if (Math.abs(window.scrollY - initial) < 2) void restore() })
 })
 onUnmounted(() => {
   cancelHold()
+  window.removeEventListener('before-route-change', remember)
   window.removeEventListener('hashchange', syncCache)
   document.removeEventListener('click', closeMenu)
   document.removeEventListener('focusin', closeMenu)
@@ -261,8 +304,9 @@ onUnmounted(() => {
       
     </div>
     <div class="header-actions">
+      <AppearanceControl />
       <a v-if="!importMode" class="button primary" href="#/import">
-        <Plus :size="17" />导入书籍
+        <Plus :size="17" />导入<span class="import-label">书籍</span>
       </a>
     </div>
   </header>
@@ -353,44 +397,23 @@ onUnmounted(() => {
 
   <!-- 正常书架页面 -->
   <template v-else>
+    <ResumeCard v-if="!cacheOpen && !managing && recent.length" :recent="recent" />
     <div class="shelf-tools">
       <a class="button secondary small" href="#/library?cache=1" :aria-expanded="cacheOpen"><HardDrive :size="16" />本机缓存</a>
       <button v-if="books.length && !managing" class="button secondary small" @click="managing = true">批量管理</button>
+      <button class="text-button shelf-display" :aria-expanded="optionsOpen" @click="optionsOpen = !optionsOpen">显示设置</button>
     </div>
     <LibraryCache v-if="cacheOpen" />
-    <!-- 续读卡片（增加章节名与明确进度表达，消除歧义） -->
-    <section v-if="continuing && (!loading || books.length)" class="continue-card">
-      <div class="continue-card-content">
-        <span class="eyebrow">最近阅读</span>
-        <h2><a :href="`#/book/${id(continuing.id)}`">{{ continuing.title }}</a></h2>
-        <p class="continue-chapter-info">
-          <span class="continue-author">{{ cleanAuthor(continuing.author) }}</span>
-          <span class="dot">·</span>
-          <span class="continue-chapter-title">{{ continuing.progress?.chapterTitle || '当前章节' }}</span>
-          <span class="dot">·</span>
-          <span class="continue-progress-val">{{ progressInfo(continuing).label }}</span>
-        </p>
-        <div class="continue-progress-bar-wrap">
-          <div
-            class="continue-progress-bar-fill"
-            :style="{ width: `${progressInfo(continuing).percent}%` }"
-            :title="progressInfo(continuing).label"
-          ></div>
-        </div>
-        <div class="continue-action-row">
-          <a class="button primary continue-action" :href="`#/read/${id(continuing.id)}`">
-            <BookOpen :size="18" />继续阅读
-          </a>
-          <a class="button secondary" :href="`#/book/${id(continuing.id)}`">详情</a>
-        </div>
-      </div>
+    <section v-if="optionsOpen" class="shelf-preferences panel">
+      <label>书架密度<select v-model="density"><option value="relaxed">舒适</option><option value="standard">标准</option><option value="compact">紧凑</option></select></label>
+      <label>浏览方式<select v-model="continuous"><option :value="true">连续加载</option><option :value="false">分页浏览</option></select></label>
     </section>
 
     <!-- 工具栏：分组过滤、搜索、排序、视图切换 -->
     <div class="library-toolbar">
       <div class="tabs">
-        <button :class="{ selected: !group }" @click="group = ''">全部</button>
-        <button v-for="g in groups" :key="g" :class="{ selected: group === g }" @click="group = g">{{ g }}</button>
+        <button v-for="[value,label] in states" :key="value" :class="{ selected: status === value }" :aria-pressed="status === value" @click="status = value">{{ label }}</button>
+        <select v-if="groups.length" v-model="group" aria-label="书籍分组"><option value="">全部分组</option><option v-for="g in groups" :key="g">{{ g }}</option></select>
       </div>
       <div class="toolbar-controls">
         <label class="search-input">
@@ -453,19 +476,19 @@ onUnmounted(() => {
     <!-- 筛选无匹配结果：联动搜索引导 -->
     <section v-else-if="!filtered.length && loaded" class="empty filter-empty">
       <Search :size="32" />
-      <h2>未找到“{{ query }}”</h2>
+      <h2>{{ query ? `未找到“${query}”` : '这个分类还没有书' }}</h2>
       <div class="actions">
-        <a class="button primary" :href="`#/search?q=${encodeURIComponent(query)}`">
+        <a v-if="query" class="button primary" :href="`#/search?q=${encodeURIComponent(query)}`">
           搜索《{{ query }}》<ArrowUpRight :size="17" />
         </a>
-        <button class="button secondary" @click="query = ''; group = ''">清除筛选</button>
+        <button class="button secondary" @click="query = ''; group = ''; status = ''">清除筛选</button>
       </div>
     </section>
 
     <!-- 书籍列表展示区 -->
     <template v-else-if="filtered.length">
-      <div :class="viewMode === 'grid' ? 'book-grid' : 'book-list'">
-        <article v-for="(book, index) in pagedBooks" :key="book.id"
+      <div ref="shelf" :class="viewMode === 'grid' ? 'book-grid' : 'book-list'" :data-density="density" tabindex="-1" aria-label="书架藏书">
+        <article v-for="(book, index) in pagedBooks" :key="book.id" :data-book="book.id"
           :class="['shelf-item', viewMode === 'grid' ? 'book-card' : 'book-list-item', { chosen: selected.has(book.id) }]"
           @pointerdown="startHold($event, book)" @pointermove="moveHold"
           @contextmenu="(hold !== undefined || managing) && $event.preventDefault()"
@@ -480,7 +503,7 @@ onUnmounted(() => {
             <p class="book-author">{{ cleanAuthor(book.author) }} · {{ book.chapterCount }} 章</p>
             <span :class="['book-source-tag', { 'duplicate-source': duplicates.has(book.title.trim()) }]">{{ book.sourceName || (book.kind === 'online' ? '网络书源' : '本地导入') }}</span>
             <p v-if="book.progress?.chapterTitle" :title="book.progress.chapterTitle">{{ book.progress.chapterTitle }}</p>
-            <div class="shelf-progress">{{ progressInfo(book).label }}</div>
+            <div class="shelf-progress" :title="progressInfo(book).label">{{ stateOf(book) === 'done' ? '已读完' : progressInfo(book).label.split(' · ').pop() }}</div>
             <div v-if="book.progress" class="progress-track"><span :style="{ width: `${progressInfo(book).percent}%` }"></span></div>
           </div>
           <div class="shelf-menu" @keydown.esc="menu = ''">
@@ -488,7 +511,7 @@ onUnmounted(() => {
               <CheckCircle2 v-if="selected.has(book.id)" :size="20" /><Circle v-else :size="20" />
             </button>
             <template v-else>
-              <button class="icon-button" :aria-label="`更多操作 ${book.title}`" :aria-expanded="menu === book.id" @click="menu = menu === book.id ? '' : book.id"><Ellipsis :size="20" /></button>
+              <button class="icon-button" :aria-label="`更多操作 ${book.title}`" :aria-expanded="menu === book.id" @click="toggleMenu(book.id)"><Ellipsis :size="20" /></button>
               <div v-if="menu === book.id" class="shelf-options">
                 <a :href="`#/read/${id(book.id)}`">{{ book.progress ? '继续阅读' : '立即阅读' }}</a>
                 <a :href="`#/book/${id(book.id)}`">书籍详情与目录</a>
@@ -501,7 +524,8 @@ onUnmounted(() => {
       </div>
 
       <!-- 书架分页栏 -->
-      <div class="pagination-bar" v-if="filtered.length > 5">
+      <button v-if="continuous && page < totalPages" class="wide" @click="turn(page + 1)">加载更多 · 已显示 {{ pagedBooks.length }} / {{ filtered.length }}</button>
+      <div class="pagination-bar" v-if="!continuous && filtered.length > 5">
         <div class="pagination-info">
           <span>第 {{ page }} / {{ totalPages }} 页 (共 {{ filtered.length }} 本)</span>
           <select v-model="pageSize" @change="page = 1" aria-label="每页显示本数" class="page-size-select">
@@ -515,7 +539,7 @@ onUnmounted(() => {
           <button
             class="secondary pagination-btn"
             :disabled="page <= 1"
-            @click="page--"
+            @click="turn(page - 1)"
           >
             <ChevronLeft :size="16" /> 上一页
           </button>
@@ -523,7 +547,7 @@ onUnmounted(() => {
           <button
             class="secondary pagination-btn"
             :disabled="page >= totalPages"
-            @click="page++"
+            @click="turn(page + 1)"
           >
             下一页 <ChevronRight :size="16" />
           </button>
@@ -554,9 +578,9 @@ onUnmounted(() => {
 .book-source-tag { width: fit-content; }
 .shelf-progress { font-size: 12px; margin-top: 6px; font-variant-numeric: tabular-nums; }
 .shelf-menu { position: absolute; right: 6px; top: 6px; z-index: 2; }
-.shelf-menu .icon-button { background: var(--surface); width: 36px; height: 36px; border-radius: 50%; }
+.shelf-menu .icon-button { background: var(--surface); width: 44px; height: 44px; border-radius: 50%; padding: 0; }
 .shelf-menu:has(.shelf-options) { z-index: 5; }
-.shelf-options { position: absolute; right: 0; top: 100%; display: grid; width: 132px; padding: 4px; background: var(--surface); box-shadow: 0 6px 22px #0002; border: 1px solid var(--line); border-radius: 12px; }
+.shelf-options { position: absolute; right: 0; top: 100%; display: grid; width: 144px; padding: 6px; background: var(--surface); box-shadow: var(--shadow-modal); border: 1px solid var(--line); border-radius: 16px; }
 .shelf-options > * { padding: 11px 8px; font-size: 13px; background: transparent; border: none; text-align: left; color: inherit; }
 .shelf-options > *:hover { background: var(--line); }
 .shelf-options button:last-child { color: var(--danger, #b94539); }

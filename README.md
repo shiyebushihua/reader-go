@@ -2,9 +2,13 @@
 
 English | [简体中文](README_ZH.md)
 
-A modern, high-performance, self-hosted web reading service built with Go + Vue 3 + TypeScript, currently at development version **v0.0.37**. Docker builds the frontend from source and embeds it into a single Go binary—no Node.js or JVM runtime is required in production.
+A modern, high-performance, self-hosted web reading service built with Go + Vue 3 + TypeScript, currently at development version **v0.0.38**. Docker builds the frontend from source and embeds it into a single Go binary—no Node.js or JVM runtime is required in production.
 
 ---
+
+## Appearance and offline reading
+
+The app follows the system by default. Toggle the palette on the sign-in page or shelf, set a schedule in your profile, or choose a separate reader theme. For offline startup, open the app online over HTTPS or localhost in a browser with Service Worker support and finish downloading the book from its details page. Since v0.0.38, offline books are account-specific: download older caches again. Signing out or session expiry clears local books, not server copies.
 
 ## Key Features
 

@@ -1,7 +1,10 @@
+import { ref } from 'vue'
+export const offlineOnly = ref(false)
 export class ApiError extends Error { constructor(public status:number, public code:string, message:string) { super(message) } }
 export function csrfToken() { const entry = document.cookie.split(';').map(x=>x.trim()).find(x=>x.startsWith('reader_csrf=')); if (!entry) return ''; try { return decodeURIComponent(entry.slice('reader_csrf='.length)) } catch { return entry.slice('reader_csrf='.length) } }
 export interface ApiMeta { warnings?: Array<{sourceId?:string; message:string}> }
 export async function api<T>(path:string, method='GET', body?:unknown, onMeta?:(meta:ApiMeta)=>void):Promise<T> {
+  if (offlineOnly.value && !(method === 'GET' && path === '/auth/me')) throw new ApiError(0, 'OFFLINE', '当前为本机阅读模式，请先重新连接。')
   const headers:Record<string,string> = { Accept:'application/json' }
   if (method !== 'GET') headers['X-CSRF-Token'] = csrfToken()
   const multipart = body instanceof FormData

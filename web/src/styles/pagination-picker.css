@@ -373,10 +373,6 @@
 .mode-slide .reading-paper > :not(.chapter-text) {
   break-inside: avoid;
 }
-.mode-slide .reading-paper > .touch-next-chapter-card {
-  margin-inline: var(--slide-inset, 24px);
-  padding-inline: 20px;
-}
 .mode-slide .reading-paper > .eyebrow { display: block; }
 .mode-slide .chapter-text { transition: none; }
 .reading-scroll.mode-slide.adaptive-fill .reading-paper { padding: 0; }

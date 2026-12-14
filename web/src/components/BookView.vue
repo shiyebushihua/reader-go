@@ -215,6 +215,10 @@ async function startBatchCaching(startIndex: number) {
     percent: 0
   }
   try {
+    // Ensure the reader chunk and its CSS are available even without service worker support.
+    await import('./ReaderView.vue')
+    if (!book.value) throw new Error('书籍尚未加载完成')
+    await Promise.all([saveBook(book.value), saveChapters(props.bookId, chapters.value)])
     const res = await batchCacheChapters({
       bookId: book.value.id,
       chapters: chapters.value,

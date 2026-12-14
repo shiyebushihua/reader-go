@@ -1,12 +1,13 @@
 {
   "name": "readergo-web",
   "private": true,
-  "version": "0.0.37",
+  "version": "0.0.38",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "typecheck": "vue-tsc --noEmit",
     "build": "vue-tsc --noEmit && vite build",
+    "postbuild": "node build-shell.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "test": "node --test tests/frontend.test.mjs",
     "test:e2e": "playwright test",

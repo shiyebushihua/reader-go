@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
-import { Flame, RefreshCw, Search, LoaderCircle, AlertCircle, Sparkles, X } from 'lucide-vue-next'
+import { ref, computed, nextTick, onMounted, onActivated, onDeactivated, onUnmounted } from 'vue'
+import { Flame, RefreshCw, Search, LoaderCircle, AlertCircle, Sparkles, X, ChevronLeft, ChevronRight } from 'lucide-vue-next'
 import { api, message } from '../api'
 import type { RankingPlatformMeta, RankingResponse, RankingItem } from '../types'
 import BookCover from './BookCover.vue'
@@ -16,6 +16,68 @@ const error = ref('')
 const data = ref<RankingResponse | null>(null)
 const filterText = ref('')
 const brokenCovers = ref<Record<string, boolean>>({})
+const boardKey = computed(() => JSON.stringify([activePlatform.value, activeBoard.value]))
+const cache = new Map<string, { data: RankingResponse | null; query: string; top: number }>()
+const lastBoard = new Map<string, string>()
+const strip = ref<HTMLElement>()
+const filterInput = ref<HTMLInputElement>()
+const canLeft = ref(false)
+const canRight = ref(false)
+let requestId = 0
+let active = false
+let scrollTop = 0
+let frame = 0
+
+function measureStrip() {
+  const el = strip.value
+  canLeft.value = !!el && el.scrollLeft > 1
+  canRight.value = !!el && el.scrollWidth - el.clientWidth - el.scrollLeft > 1
+}
+
+function slide(direction: number) {
+  const el = strip.value
+  if (el) el.scrollBy({ left: direction * el.clientWidth * 0.75, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+}
+
+function revealBoard() {
+  const row = strip.value
+  const button = row?.querySelector<HTMLElement>('[aria-pressed="true"]')
+  if (button && row) {
+    const offset = button.getBoundingClientRect().left - row.getBoundingClientRect().left
+    if (offset < 0 || offset + button.offsetWidth > row.clientWidth) row.scrollLeft += offset - (row.clientWidth - button.offsetWidth) / 2
+  }
+  measureStrip()
+}
+
+// App 在 hashchange 时先归零，不能在 deactivated 里读取窗口位置。
+function rememberScroll() {
+  if (!frame && location.hash.split('?')[0] === '#/ranking') scrollTop = window.scrollY
+}
+function restore(top: number) {
+  scrollTop = top
+  cancelAnimationFrame(frame)
+  frame = requestAnimationFrame(() => {
+    frame = 0
+    if (!active) return
+    revealBoard()
+    window.scrollTo({ top, behavior: 'instant' })
+  })
+}
+function detach() {
+  active = false
+  cancelAnimationFrame(frame)
+  frame = 0
+  window.removeEventListener('scroll', rememberScroll)
+  window.removeEventListener('resize', measureStrip)
+}
+onActivated(() => {
+  active = true
+  window.addEventListener('scroll', rememberScroll, { passive: true })
+  window.addEventListener('resize', measureStrip)
+  restore(scrollTop)
+})
+onDeactivated(detach)
+onUnmounted(detach)
 
 const currentPlatformMeta = computed(() =>
   platforms.value.find(p => p.id === activePlatform.value) || platforms.value[0] || null
@@ -25,43 +87,43 @@ const filteredItems = computed(() => {
   const items = data.value?.items || []
   const q = filterText.value.trim().toLowerCase()
   if (!q) return items
-  return items.filter(it =>
-    it.title.toLowerCase().includes(q) ||
-    it.author.toLowerCase().includes(q) ||
-    it.category.toLowerCase().includes(q) ||
-    it.intro.toLowerCase().includes(q)
-  )
+  return items.filter(it => [it.title, it.author, it.category, it.intro].some(value => value?.toLowerCase().includes(q)))
 })
 
 const updatedLabel = computed(() => {
   if (!data.value?.updatedAt) return ''
-  try {
-    const d = new Date(data.value.updatedAt)
-    const hh = String(d.getHours()).padStart(2, '0')
-    const mm = String(d.getMinutes()).padStart(2, '0')
-    return `${hh}:${mm} 更新`
-  } catch {
-    return ''
-  }
+  const date = new Date(data.value.updatedAt)
+  return Number.isFinite(date.getTime()) ? date.toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }) : ''
 })
 
 async function loadMeta() {
+  loading.value = true
+  error.value = ''
   try {
     const res = await api<{ platforms: RankingPlatformMeta[] }>('/rankings/meta')
     platforms.value = res.platforms || []
-    if (platforms.value.length && !platforms.value.some(p => p.id === activePlatform.value)) {
-      activePlatform.value = platforms.value[0].id
-      activeBoard.value = platforms.value[0].boards[0]?.id || ''
-    }
+    const platform = currentPlatformMeta.value
+    if (!platform) return
+    activePlatform.value = platform.id
+    if (!platform.boards.some(b => b.id === activeBoard.value)) activeBoard.value = platform.boards[0]?.id || ''
+    await nextTick()
+    revealBoard()
+    void fetchBoard()
   } catch (e) {
     error.value = `加载榜单目录失败：${message(e)}`
+  } finally {
+    if (!platforms.value.length || !activeBoard.value) loading.value = false
   }
 }
 
 async function fetchBoard(forceRefresh = false) {
-  if (!activePlatform.value || !activeBoard.value) return
-  if (forceRefresh) refreshing.value = true
-  else loading.value = true
+  const request = ++requestId
+  if (!activePlatform.value || !activeBoard.value) {
+    loading.value = refreshing.value = false
+    return
+  }
+  refreshing.value = !!data.value
+  loading.value = !data.value
   error.value = ''
   try {
     const params = new URLSearchParams({
@@ -69,35 +131,42 @@ async function fetchBoard(forceRefresh = false) {
       board: activeBoard.value
     })
     if (forceRefresh) params.set('refresh', '1')
-    data.value = await api<RankingResponse>(`/rankings?${params.toString()}`)
+    const response = await api<RankingResponse>(`/rankings?${params.toString()}`)
+    if (request !== requestId) return
+    if (!response || (!response.items?.length && data.value?.items?.length)) throw new Error('未返回榜单数据')
+    data.value = response
     brokenCovers.value = {}
   } catch (e) {
-    error.value = message(e)
+    if (request === requestId) error.value = message(e)
   } finally {
-    loading.value = false
-    refreshing.value = false
+    if (request === requestId) loading.value = refreshing.value = false
   }
 }
 
-function selectPlatform(platformId: string) {
-  if (activePlatform.value === platformId) return
-  activePlatform.value = platformId
-  const p = platforms.value.find(item => item.id === platformId)
-  activeBoard.value = p?.boards[0]?.id || ''
-  filterText.value = ''
-  void fetchBoard(false)
+function switchBoard(platform: string, board: string) {
+  if (platform === activePlatform.value && board === activeBoard.value) return
+  lastBoard.set(activePlatform.value, activeBoard.value)
+  cache.set(boardKey.value, { data: data.value, query: filterText.value, top: scrollTop })
+  activePlatform.value = platform
+  activeBoard.value = board
+  const saved = cache.get(boardKey.value)
+  filterText.value = saved?.query ?? ''
+  data.value = saved?.data ?? null
+  error.value = ''
+  brokenCovers.value = {}
+  restore(saved?.top ?? 0)
+  void fetchBoard()
 }
 
-function selectBoard(boardId: string) {
-  if (activeBoard.value === boardId) return
-  activeBoard.value = boardId
+function clearFilter() {
   filterText.value = ''
-  void fetchBoard(false)
+  filterInput.value?.focus()
 }
 
 function searchBook(item: RankingItem) {
   const title = (item.searchTitle || item.title || '').trim()
   if (!title) return
+  rememberScroll()
   location.hash = `/search?q=${encodeURIComponent(title)}&auto=1`
 }
 
@@ -105,56 +174,65 @@ function onCoverError(key: string) {
   brokenCovers.value[key] = true
 }
 
-onMounted(async () => {
-  await loadMeta()
-  await fetchBoard(false)
-})
+onMounted(loadMeta)
 </script>
 
 <template>
   <header class="page-header ranking-page-header">
     <div>
       <h1>排行榜</h1>
-      <p class="muted ranking-subtitle">聚合微信读书、书旗小说与豆瓣读书热门榜单，点击书籍直接搜书阅读</p>
+      <p class="muted ranking-subtitle">选择平台和榜单，点击书籍按书名搜索。</p>
     </div>
     <Flame class="header-symbol" :size="38" :stroke-width="1.2" />
   </header>
 
-  <section class="panel ranking-toolbar">
-    <div class="ranking-platform-row" role="tablist" aria-label="选择榜单平台">
+  <section v-if="platforms.length" class="panel ranking-toolbar">
+    <div class="ranking-platform-row" role="group" aria-label="选择榜单平台">
       <button
         v-for="p in platforms"
         :key="p.id"
         type="button"
-        role="tab"
-        :aria-selected="activePlatform === p.id"
+        :aria-pressed="activePlatform === p.id"
         :class="['ranking-platform-tab', { active: activePlatform === p.id }]"
-        @click="selectPlatform(p.id)"
+        @click="activePlatform !== p.id && switchBoard(p.id, lastBoard.get(p.id) ?? p.boards[0]?.id ?? '')"
       >
         {{ p.name }}
       </button>
     </div>
 
     <div class="ranking-subbar">
-      <div class="ranking-board-pills" role="tablist" aria-label="选择子榜单">
+      <div v-if="activeBoard" class="board-strip">
+      <div ref="strip" class="ranking-board-pills" role="group" aria-label="选择子榜单" @scroll.passive="measureStrip">
         <button
           v-for="b in currentPlatformMeta?.boards || []"
           :key="b.id"
           type="button"
-          role="tab"
-          :aria-selected="activeBoard === b.id"
+          :aria-pressed="activeBoard === b.id"
           :class="['ranking-board-pill', { active: activeBoard === b.id }]"
-          @click="selectBoard(b.id)"
+          @click="switchBoard(activePlatform, b.id)"
         >
           {{ b.name }}
         </button>
       </div>
+      <div v-if="canLeft || canRight" class="strip-hint">
+        <button type="button" :disabled="!canLeft" aria-label="向左滚动榜单" @click="slide(-1)"><ChevronLeft :size="16" /></button>
+        横滑查看更多
+        <button type="button" :disabled="!canRight" aria-label="向右滚动榜单" @click="slide(1)"><ChevronRight :size="16" /></button>
+      </div>
+      </div>
 
-      <div class="ranking-tools-right">
+      <div v-if="activeBoard" class="ranking-tools-right">
+        <div class="board-summary" role="status">
+          <strong>{{ data?.boardName || currentPlatformMeta?.boards.find(b => b.id === activeBoard)?.name }}</strong>
+          <span v-if="data">{{ filteredItems.length }} 本{{ data.cached ? ' · 缓存' : '' }}</span>
+          <time v-if="updatedLabel" :datetime="data?.updatedAt">更新于 {{ updatedLabel }}</time>
+        </div>
         <div class="ranking-filter-box">
           <Search :size="14" class="ranking-filter-icon" />
           <input
             v-model="filterText"
+            ref="filterInput"
+            @keydown.esc="!$event.isComposing && clearFilter()"
             type="text"
             placeholder="榜内筛选…"
             aria-label="在当前榜单中筛选"
@@ -164,7 +242,7 @@ onMounted(async () => {
             type="button"
             class="ranking-filter-clear"
             aria-label="清空筛选"
-            @click="filterText = ''"
+            @click="clearFilter"
           >
             <X :size="13" />
           </button>
@@ -178,7 +256,7 @@ onMounted(async () => {
           @click="fetchBoard(true)"
         >
           <RefreshCw :size="14" :class="{ spin: refreshing }" />
-          <span>{{ refreshing ? '刷新中' : (updatedLabel || '刷新') }}</span>
+          <span>{{ refreshing ? '刷新中' : '刷新' }}</span>
         </button>
       </div>
     </div>
@@ -186,8 +264,8 @@ onMounted(async () => {
 
   <div v-if="error" class="error ranking-error" role="alert">
     <AlertCircle :size="16" />
-    <span>{{ error }}</span>
-    <button type="button" class="text-button" @click="fetchBoard(true)">重试</button>
+    <span>{{ data ? '更新失败，保留上次榜单。' : '' }}{{ error }}</span>
+    <button type="button" class="text-button" @click="platforms.length ? fetchBoard(true) : loadMeta()">重试</button>
   </div>
 
   <div v-if="loading && !data" class="ranking-loading" role="status">
@@ -195,9 +273,14 @@ onMounted(async () => {
     <p class="muted">正在拉取最新榜单…</p>
   </div>
 
-  <div v-else-if="!filteredItems.length" class="empty ranking-empty">
+  <div v-else-if="!activeBoard || !platforms.length" v-show="!error" class="empty ranking-empty">
+    <p>暂无可用榜单。</p>
+    <button type="button" class="secondary" @click="loadMeta">重新加载目录</button>
+  </div>
+  <div v-else-if="!filteredItems.length" v-show="!error || !!data" class="empty ranking-empty">
     <Sparkles :size="36" />
     <p class="muted">{{ filterText ? '当前筛选条件下没有匹配书籍。' : '暂无榜单数据，请点击刷新重试。' }}</p>
+    <button v-if="filterText" class="secondary" type="button" @click="clearFilter">清除筛选</button>
   </div>
 
   <section v-else class="ranking-grid" :class="{ 'is-loading': loading }">
@@ -210,6 +293,7 @@ onMounted(async () => {
       :aria-label="`搜索《${item.searchTitle || item.title}》`"
       @click="searchBook(item)"
       @keydown.enter.prevent="searchBook(item)"
+      @keydown.space.prevent="searchBook(item)"
     >
       <div class="ranking-cover-wrap">
         <span
@@ -246,8 +330,7 @@ onMounted(async () => {
         <div v-if="item.intro" class="ranking-intro">{{ item.intro }}</div>
 
         <div class="ranking-card-foot">
-          <span v-if="item.metric" class="ranking-metric">{{ item.metric }}</span>
-          <span v-else class="ranking-metric muted">热门上榜</span>
+          <span class="ranking-metric">{{ item.metric }}</span>
           <span class="ranking-search-cta">
             <Search :size="13" />
             搜书阅读
@@ -307,7 +390,7 @@ onMounted(async () => {
   cursor: pointer;
   white-space: nowrap;
   text-align: center;
-  transition: all 0.16s ease;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
 }
 
 .ranking-platform-tab:hover {
@@ -316,9 +399,9 @@ onMounted(async () => {
 }
 
 .ranking-platform-tab.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--surface);
 }
 
 .ranking-subbar {
@@ -353,7 +436,7 @@ onMounted(async () => {
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
 }
 
 .ranking-board-pill:hover {
@@ -362,9 +445,9 @@ onMounted(async () => {
 }
 
 .ranking-board-pill.active {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--ink);
+  background: var(--accent-light);
+  border-color: var(--accent);
   font-weight: 600;
 }
 
@@ -471,7 +554,7 @@ onMounted(async () => {
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   border-radius: 16px;
   border: 1px solid var(--line);
   background: var(--surface);
@@ -509,9 +592,9 @@ onMounted(async () => {
   height: 20px;
   padding: 0 5px;
   border-radius: 5px;
-  background: rgba(24, 24, 27, 0.78);
-  color: #fff;
-  font-size: 11px;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 12px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -519,16 +602,13 @@ onMounted(async () => {
   backdrop-filter: blur(4px);
 }
 
-.ranking-rank-badge.top-1 {
-  background: linear-gradient(135deg, #d97706, #f59e0b);
-}
-
-.ranking-rank-badge.top-2 {
-  background: linear-gradient(135deg, #64748b, #94a3b8);
-}
-
-.ranking-rank-badge.top-3 {
-  background: linear-gradient(135deg, #b45309, #d97706);
+.ranking-rank-badge:is(.top-1, .top-2, .top-3) {
+  background: var(--surface);
+  color: var(--ink);
+  border-bottom: 3px solid var(--accent);
+  min-width: 26px;
+  height: 26px;
+  font-size: 15px;
 }
 
 .ranking-cover-img {
@@ -604,14 +684,13 @@ onMounted(async () => {
 }
 
 .ranking-score-pill {
-  flex-shrink: 0;
-  white-space: nowrap;
+  max-width: 46%;
   font-size: 11px;
   font-weight: 600;
   padding: 2px 7px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent);
+  background: var(--accent-light);
+  color: var(--ink);
 }
 
 .ranking-meta-row {
@@ -628,7 +707,7 @@ onMounted(async () => {
 .ranking-author {
   font-weight: 500;
   color: var(--ink);
-  opacity: 0.78;
+  font-size: 13px;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -636,8 +715,8 @@ onMounted(async () => {
 }
 
 .ranking-cat-pill {
-  flex-shrink: 0;
-  font-size: 10.5px;
+  max-width: 100%;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: 5px;
   background: color-mix(in srgb, var(--ink) 6%, transparent);
@@ -696,8 +775,8 @@ onMounted(async () => {
 }
 
 .ranking-card:hover .ranking-search-cta {
-  background: var(--accent);
-  color: #fff;
+  background: var(--ink);
+  color: var(--surface);
 }
 
 @media (max-width: 820px) {
@@ -713,8 +792,7 @@ onMounted(async () => {
   }
   .ranking-platform-row {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
+    grid-template-columns: repeat(auto-fit, minmax(min(84px, 100%), 1fr));
   }
   .ranking-platform-tab {
     padding: 7px 6px;
@@ -770,5 +848,33 @@ onMounted(async () => {
   .ranking-filter-box input {
     width: 100%;
   }
+}
+.ranking-toolbar, .ranking-card, .ranking-subtitle, .ranking-error, .ranking-empty {
+  --rank-secondary: color-mix(in srgb, var(--ink) 38%, var(--muted));
+}
+.ranking-subtitle, .ranking-toolbar button:not(.active), .ranking-filter-box input::placeholder,
+.ranking-cat-pill, .ranking-intro, .ranking-metric, .ranking-empty .muted { color: var(--rank-secondary); }
+.ranking-platform-tab { white-space: normal; overflow-wrap: anywhere; }
+.ranking-search-cta { color: var(--ink); background: var(--accent-light); }
+.ranking-error { flex-wrap: wrap; color: var(--ink); background: var(--surface); border-left: 4px solid var(--danger); overflow-wrap: anywhere; }
+.ranking-toolbar button, .ranking-error button, .ranking-filter-box input { min-height: 40px; }
+.ranking-filter-clear { width: 40px; right: 0; justify-content: center; }
+.ranking-filter-box input { padding-right: 40px; min-width: 0; }
+.ranking-toolbar :focus-visible, .ranking-error button:focus-visible, .ranking-card:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+.ranking-toolbar .ranking-board-pill:focus-visible { outline-offset: -3px; }
+.board-strip { width: 100%; min-width: 0; }
+.strip-hint { display: flex; align-items: center; justify-content: flex-end; gap: 8px; font-size: 12px; color: var(--rank-secondary); }
+.strip-hint button { width: 40px; padding: 4px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.ranking-tools-right { width: 100%; flex-wrap: wrap; }
+.board-summary { flex: 1; min-width: 0; display: flex; gap: 4px 12px; align-items: baseline; flex-wrap: wrap; font-size: 13px; color: var(--rank-secondary); overflow-wrap: anywhere; }
+.board-summary strong { font-size: 16px; color: var(--ink); }
+@media (max-width: 820px) {
+  .board-summary { flex-basis: 100%; }
+  .ranking-filter-box input { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ranking-card, .ranking-toolbar button, .ranking-search-cta { transition: none; transform: none; }
 }
 </style>

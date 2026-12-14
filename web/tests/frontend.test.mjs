@@ -7,7 +7,9 @@ import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
 async function moduleFromTS(path) {
   const source = await readFile(new URL(path, import.meta.url), 'utf8')
   const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } })
-  return import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
+  // Data URLs have no package resolution base. Resolve Vue from the test module.
+  const code = outputText.replace(/from ['"]vue['"]/g, `from '${import.meta.resolve('vue')}'`)
+  return import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
 }
 const validation = await moduleFromTS('../src/validation.ts')
 const client = await moduleFromTS('../src/api.ts')
@@ -168,22 +170,24 @@ test('slide columns use the viewport stride without vw width or column gaps', as
   assert.doesNotMatch(css, /column-width:\s*100vw/)
   assert.match(reader, /--slide-height/)
   assert.match(reader, /const scrollTarget = p \* scroller.value.clientWidth/)
-  assert.match(css, /\.continue-card \.button\s*\{[^}]*min-height:\s*44px/)
 })
 
 test('mobile shelf keeps resume action and filters in compact rows', async () => {
   const css = await styles()
   const app = await readFile(new URL('../src/App.vue', import.meta.url), 'utf8')
-  assert.match(css, /\.continue-card \.continue-action\s*\{[^}]*grid-column: 2;[^}]*grid-row: 1 \/ 4/)
-  assert.match(css, /\.library-toolbar \.icon-button\s*\{[^}]*grid-column: 3;[^}]*grid-row: 2/)
-  assert.match(css, /\.library-toolbar \.tabs\s*\{[^}]*overflow-x: auto/)
+  const resume = await readFile(new URL('../src/components/ResumeCard.vue', import.meta.url), 'utf8')
+  assert.match(resume, /\.resume-actions \.button\s*\{[^}]*min-height:\s*44px/)
+  assert.match(resume, /'head head' 'cover copy' 'meter meter' 'actions actions'/)
+  assert.match(css, /\.library-toolbar \.tabs\s*\{[^}]*flex-wrap:\s*wrap/)
   assert.match(app, /label: '我的'/)
   assert.match(app, /href="#\/library\?cache=1"/)
 })
 
 test('shelf supports direct book removal with offline cache cleanup and preserves pagination', async () => {
   const library = await readFile(new URL('../src/components/LibraryView.vue', import.meta.url), 'utf8')
-  assert.match(library, /const pageSize = ref\(5\)/)
+  const view = await readFile(new URL('../src/stores/shelfView.ts', import.meta.url), 'utf8')
+  assert.match(view, /pageSize = ref\(12\)/)
+  assert.match(library, /continuous.value \? 0 : start/)
   assert.match(library, /removeBookCache/)
   assert.match(library, /@click="removeBooks\(\[book\]\)"/)
   assert.match(library, /await removeBookCache\(book.id\)/)
@@ -303,7 +307,7 @@ test('library shelf prevents white-screen flash with module-level cache and non-
   assert.match(store, /'session-expired', clearShelfCache/)
   assert.match(store, /'user-logged-out', clearShelfCache/)
   assert.doesNotMatch(librarySource, /fetchContinuingChapterTitle/)
-  assert.match(librarySource, /v-if="continuing/)
+  assert.match(librarySource, /<ResumeCard v-if="[^"\n]*recent.length/)
   // Verify book cards do not force opacity 0 enter animation
   assert.doesNotMatch(css, /\.book-card\s*\{[^}]*animation:\s*enter/)
 })
