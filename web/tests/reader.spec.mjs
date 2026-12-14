@@ -89,6 +89,24 @@ test('primary tabs keep content visible on cold and cached switches', async ({ p
   expect(await page.evaluate(() => window.stopSampling())).toEqual([])
 })
 
+test('shelf menu dots have a contrasting backing in both themes', async ({ page }) => {
+  await page.goto(origin)
+  const menu = page.locator('.shelf-menu .icon-button')
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme })
+    await expect(page.locator('html')).toHaveAttribute('data-appearance', colorScheme)
+    await page.getByLabel('网格视图').click()
+    await expect(menu).toHaveCSS('background-image', /radial-gradient\(circle, rgba\(17, 27, 36, 0.8\)/)
+    await expect(menu.locator('svg')).toHaveCSS('stroke', 'rgb(255, 255, 255)')
+    await menu.tap()
+    await expect(page.locator('.shelf-options')).toBeVisible()
+    await menu.tap()
+    await page.getByLabel('列表视图').click()
+    await expect(menu).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await expect(menu.locator('svg')).toHaveCSS('stroke', await page.locator('body').evaluate(el => getComputedStyle(el).color))
+  }
+})
+
 test('mobile shelf, admin entry and retained search without redundant TOC requests', async ({ page }) => {
   let toc = 0
   page.on('request', req => { if (req.url().endsWith('/chapters')) toc++ })
