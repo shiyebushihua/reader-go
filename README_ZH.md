@@ -96,7 +96,7 @@ docker run -d \
 services:
   reader:
     # 推荐锁定具体版本号便于升级与回滚；国内服务器可将 ghcr.io 替换为 ghcr.1ms.run
-    image: ghcr.io/shiyebushihua/reader-go:0.0.39
+    image: ghcr.io/shiyebushihua/reader-go:0.0.40
     container_name: reader-go
     restart: unless-stopped
     init: true

@@ -2,6 +2,11 @@
 
 All notable changes to the Reader Go project will be documented in this file.
 
+## [v0.0.40] - 2026-12-14
+
+- Add silent version update notification bell (desktop sidebar & mobile profile/bottom-nav red dot) backed by cached GitHub Release comparison (`GET /api/v1/system/update`).
+- Refresh Chinese and English READMEs with multi-arch GHCR Docker deployment, mainland China mirror, SQLite quickstart, and versioned upgrade/rollback guides.
+
 ## [v0.0.39] - 2026-12-14
 
 - Prevent blank frames and repeated fades when switching primary tabs.
