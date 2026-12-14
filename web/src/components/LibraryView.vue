@@ -578,7 +578,16 @@ onUnmounted(() => {
 .book-source-tag { width: fit-content; }
 .shelf-progress { font-size: 12px; margin-top: 6px; font-variant-numeric: tabular-nums; }
 .shelf-menu { position: absolute; right: 6px; top: 6px; z-index: 2; }
-.shelf-menu .icon-button { background: var(--surface); width: 44px; height: 44px; border-radius: 50%; padding: 0; }
+.shelf-menu .icon-button {
+  width: 44px; height: 44px; padding: 0; border-radius: 50%;
+  background: transparent; color: var(--ink); border: 0; box-shadow: none;
+}
+.book-grid .shelf-menu { top: 0; right: 0; }
+.book-grid .shelf-menu .icon-button {
+  /* Keep the contrast backing smaller than the touch target. */
+  background: radial-gradient(circle, rgb(17 27 36 / 80%) 14px, transparent 15px);
+  color: #fff;
+}
 .shelf-menu:has(.shelf-options) { z-index: 5; }
 .shelf-options { position: absolute; right: 0; top: 100%; display: grid; width: 144px; padding: 6px; background: var(--surface); box-shadow: var(--shadow-modal); border: 1px solid var(--line); border-radius: 16px; }
 .shelf-options > * { padding: 11px 8px; font-size: 13px; background: transparent; border: none; text-align: left; color: inherit; }

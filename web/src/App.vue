@@ -42,6 +42,11 @@ import { usernamePattern, usernameError, passwordError } from './validation'
 import ConfirmModal from './components/ConfirmModal.vue'
 import AppearanceControl from './components/AppearanceControl.vue'
 
+// Keep primary tabs ready so navigation never swaps through an empty async placeholder.
+import LibraryView from './components/LibraryView.vue'
+import RankingView from './components/RankingView.vue'
+import SearchView from './components/SearchView.vue'
+
 function page<T extends Component>(loader: () => Promise<{ default: T }>) {
   return defineAsyncComponent<T>({
     loader,
@@ -53,9 +58,6 @@ function page<T extends Component>(loader: () => Promise<{ default: T }>) {
       ]),
   })
 }
-const LibraryView = page(() => import('./components/LibraryView.vue'))
-const RankingView = page(() => import('./components/RankingView.vue'))
-const SearchView = page(() => import('./components/SearchView.vue'))
 const BookView = page(() => import('./components/BookView.vue'))
 const ReaderView = page(() => import('./components/ReaderView.vue'))
 const AdminView = page(() => import('./components/AdminView.vue'))

@@ -143,21 +143,6 @@
   }
 }
 
-/* Smooth View Reveal (replaces abrupt white flash between views, compatible with multi-root & KeepAlive) */
-.main-content > * {
-  animation: viewReveal 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes viewReveal {
-  from {
-    opacity: 0;
-    /* Keep shelf anchors stable while the view fades in. */
-  }
-  to {
-    opacity: 1;
-  }
-}
-
 .reader {
   animation: readerFadeIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -172,7 +157,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .main-content > *,
   .reader {
     animation: none;
   }

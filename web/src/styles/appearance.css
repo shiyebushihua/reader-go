@@ -80,8 +80,6 @@ button.appearance-switch { width:44px; height:44px; padding:0; border-radius:50%
 .book-grid .shelf-item .book-meta { padding-inline:0; width:100%; }
 .book-grid .book-meta :is(p[title],.book-source-tag:not(.duplicate-source)) { display:none; }
 .shelf-progress { color:var(--muted); }
-.book-grid .shelf-menu .icon-button { background:radial-gradient(circle,#111b24aa 48%,transparent 51%); color:white; border:0; box-shadow:none; }
-.book-grid .shelf-menu { top:0; right:0; }
 .book-grid + .wide { margin-top:28px; }
 .confirm-backdrop { margin:0; width:100%; height:100%; max-width:none; max-height:none; border:none; color:var(--ink); }
 .confirm-backdrop:not([open]) { display:none; }
