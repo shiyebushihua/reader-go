@@ -59,9 +59,12 @@ jobs:
           mkdir -p dist
           go build -trimpath -o dist/reader ./cmd/reader
 
-      - name: Install Playwright Chromium
+      - name: Install Playwright Chromium and CJK fonts
         working-directory: web
-        run: npx playwright install --with-deps chromium
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          npx playwright install --with-deps chromium
 
       - name: Run Playwright browser regression tests
         working-directory: web
