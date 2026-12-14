@@ -2,6 +2,10 @@
 
 All notable changes to the Reader Go project will be documented in this file.
 
+## [v0.0.41] - 2026-12-14
+
+- Stabilize tab navigation, preserve scroll positions across views, and keep book content visible during background loads.
+
 ## [v0.0.40] - 2026-12-14
 
 - Add silent version update notification bell (desktop sidebar & mobile profile/bottom-nav red dot) backed by cached GitHub Release comparison (`GET /api/v1/system/update`).

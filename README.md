@@ -87,7 +87,7 @@ docker run -d \
 services:
   reader:
     # Pin a release tag for predictable upgrades and rollbacks (or swap ghcr.io for ghcr.1ms.run in mainland China)
-    image: ghcr.io/shiyebushihua/reader-go:0.0.40
+    image: ghcr.io/shiyebushihua/reader-go:0.0.41
     container_name: reader-go
     restart: unless-stopped
     init: true
