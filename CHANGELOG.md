@@ -2,6 +2,11 @@
 
 All notable changes to the Reader Go project will be documented in this file.
 
+## [v0.0.39] - 2026-12-14
+
+- Prevent blank frames and repeated fades when switching primary tabs.
+- Keep shelf menu dots and their contrast backing together across themes.
+
 ## [v0.0.38] - 2026-12-14
 
 - Redesign recent reading, preserve shelf filters and scroll position, and add density and browsing options.

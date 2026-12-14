@@ -1,7 +1,7 @@
 services:
   reader:
     build: .
-    image: ${READER_IMAGE:-ghcr.io/shiyebushihua/reader-go}:${READER_IMAGE_TAG:-0.0.38}
+    image: ${READER_IMAGE:-ghcr.io/shiyebushihua/reader-go}:${READER_IMAGE_TAG:-0.0.39}
     restart: unless-stopped
     init: true
     ports:

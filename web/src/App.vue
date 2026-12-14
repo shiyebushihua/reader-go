@@ -69,7 +69,7 @@ const user = ref<User | null>(null),
   error = ref(''),
   notice = ref(''),
   busy = ref(false)
-const appVersion = ref('0.0.38'),
+const appVersion = ref('0.0.39'),
   adminUnlocked = ref(sessionStorage.getItem('reader_admin_unlocked') === 'true')
 let versionClicks: number[] = []
 function onVersionClick(e?: KeyboardEvent | MouseEvent) {
