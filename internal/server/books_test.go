@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -145,5 +146,53 @@ func TestMySQLProgressUpdateSQL(t *testing.T) {
 	}
 	if err := m.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestExportBookReadsImportedChapterFiles(t *testing.T) {
+	t.Setenv("READER_DB_DRIVER", "sqlite")
+	cfg := Config{DataDir: t.TempDir()}
+	db, _, err := OpenDBWithConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	uid, bid, cid := id(), id(), id()
+	ctx := context.WithValue(t.Context(), userKey{}, User{ID: uid})
+	if err := MigrateDB(ctx, db, DriverSQLite); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{db: db, cfg: cfg}
+	if _, err := db.ExecContext(ctx, "INSERT INTO users(id,username,password_hash,role) VALUES(?,?,'x','user')", uid, uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO books(id,user_id,title,cover,intro,kind,url,identity_hash) VALUES(?,?,'导出测试','','','txt','',?)", bid, uid, bid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO chapters(id,book_id,ordinal,title,url) VALUES(?,?,0,'第一章','')", cid, bid); err != nil {
+		t.Fatal(err)
+	}
+	importDir := filepath.Join(cfg.DataDir, "books", bid)
+	if err := os.MkdirAll(importDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(importDir, cid+".txt"), []byte("导入书籍的正文内容"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequestWithContext(ctx, "GET", "/", nil)
+	r.SetPathValue("id", bid)
+	w := httptest.NewRecorder()
+	if err := s.exportBook(w, r); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(w.Header().Get("Content-Disposition"), "attachment") {
+		t.Fatalf("missing attachment header: %q", w.Header().Get("Content-Disposition"))
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "导入书籍的正文内容") {
+		t.Fatalf("export missing imported chapter content: %q", body)
+	}
+	if strings.Contains(body, "本章暂未缓存至本地") {
+		t.Fatalf("export used wrong cache dir: %q", body)
 	}
 }

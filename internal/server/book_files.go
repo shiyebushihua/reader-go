@@ -176,6 +176,9 @@ func (s *Server) exportBook(w http.ResponseWriter, r *http.Request) error {
 	w.Write(buf.Bytes())
 
 	cacheDir := filepath.Join(s.cfg.DataDir, "cache", "books", b.ID)
+	if b.Kind != "online" {
+		cacheDir = filepath.Join(s.cfg.DataDir, "books", b.ID)
+	}
 	for _, ci := range chs {
 		var chBuf bytes.Buffer
 		chBuf.WriteString(ci.title + "\r\n\r\n")
