@@ -311,3 +311,18 @@ test('library shelf prevents white-screen flash with module-level cache and non-
   // Verify book cards do not force opacity 0 enter animation
   assert.doesNotMatch(css, /\.book-card\s*\{[^}]*animation:\s*enter/)
 })
+
+test('shelf privacy space uses password unlock, discreet trigger, and offline leak guard', async () => {
+  const librarySource = await readFile(new URL('../src/components/LibraryView.vue', import.meta.url), 'utf8')
+  const bookSource = await readFile(new URL('../src/components/BookView.vue', import.meta.url), 'utf8')
+  const readerSource = await readFile(new URL('../src/components/ReaderView.vue', import.meta.url), 'utf8')
+  const offlineSource = await readFile(new URL('../src/offline.ts', import.meta.url), 'utf8')
+  assert.match(librarySource, /class="vault-trigger"/)
+  assert.match(librarySource, /unlockVault\(vaultPassword\.value\)/)
+  assert.match(librarySource, /lockVault\(\)/)
+  assert.match(librarySource, /移入隐私空间/)
+  assert.match(librarySource, /移出隐私空间/)
+  assert.match(offlineSource, /!b\.isPrivate/)
+  assert.match(bookSource, /VAULT_LOCKED/)
+  assert.match(readerSource, /VAULT_LOCKED/)
+})

@@ -2,6 +2,11 @@
 
 All notable changes to the Reader Go project will be documented in this file.
 
+## [v0.0.42] - 2026-12-23
+
+- Upgrade chapter caching to bounded concurrent worker pools on both backend (default 8 workers, configurable via `READER_CACHE_CONCURRENCY`, 4-worker prefetch, atomic disk writes, in-flight deduplication) and frontend (default 6 concurrent fetches with `?prefetch=0`, abort support, retry and per-chapter fault tolerance).
+- Add bookshelf Privacy Space (隐私空间) protected by the user's account password (`GET/POST /api/v1/vault/*`, `books.is_private` auto-migration for MySQL/SQLite, server-side `VAULT_LOCKED` enforcement, offline cache leak prevention, and a discreet shelf entry icon).
+
 ## [v0.0.41] - 2026-12-14
 
 - Stabilize tab navigation, preserve scroll positions across views, and keep book content visible during background loads.

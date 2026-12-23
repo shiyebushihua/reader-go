@@ -18,24 +18,41 @@ import {
   Trash2,
   LayoutGrid,
   List as ListIcon,
-  Ellipsis, HardDrive, CheckCircle2, Circle
+  Ellipsis, HardDrive, CheckCircle2, Circle,
+  Lock, LockOpen, Eye, EyeOff, X
 } from 'lucide-vue-next'
-import { api, id, message } from '../api'
+import { api, id, message, getVaultStatus, unlockVault, lockVault, setBookPrivacy, offlineOnly } from '../api'
 import { removeBookCache } from '../offline'
 import { showConfirm } from '../confirm'
 import type { Book } from '../types'
 import BookCover from './BookCover.vue'
 import LibraryCache from './LibraryCache.vue'
-import { books, load, loaded, loading, refreshing, loadError, progressInfo, session, updateShelf } from '../stores/library'
+import {
+  books, load, loaded, loading, refreshing, loadError, progressInfo, session, updateShelf,
+  vaultMode, vaultUnlocked, privateBooks, privateLoaded, privateLoading, privateLoadError,
+  loadPrivate, resetVaultState, moveBookPrivacyInStore
+} from '../stores/library'
 
 const props = defineProps<{ importMode: boolean }>()
 
 const error = ref('')
 const notice = ref('')
 const removing = ref(false)
+const movingPrivacy = ref(false)
 const managing = ref(false)
 const selected = ref(new Set<string>())
 const menu = ref('')
+const showVaultModal = ref(false)
+const vaultPassword = ref('')
+const showVaultPassword = ref(false)
+const vaultBusy = ref(false)
+const vaultError = ref('')
+const vaultInput = ref<HTMLInputElement | null>(null)
+
+const activeBooks = computed(() => (vaultMode.value ? privateBooks.value : books.value))
+const activeLoaded = computed(() => (vaultMode.value ? privateLoaded.value : loaded.value))
+const activeLoading = computed(() => (vaultMode.value ? privateLoading.value : loading.value))
+const activeLoadError = computed(() => (vaultMode.value ? privateLoadError.value : loadError.value))
 async function toggleMenu(key: string) {
   menu.value = menu.value === key ? '' : key
   await nextTick()
@@ -89,12 +106,12 @@ function cleanAuthor(author: string): string {
   return author.replace(/^(作者|著者|编著|著)[:：\s]*/i, '').trim() || '佚名'
 }
 
-const groups = computed(() => [...new Set(books.value.map(b => b.group).filter(Boolean))])
+const groups = computed(() => [...new Set(activeBooks.value.map(b => b.group).filter(Boolean))])
 
 const duplicates = computed(() => {
   const titles = new Set<string>()
   const repeated = new Set<string>()
-  for (const book of books.value) {
+  for (const book of activeBooks.value) {
     const title = book.title.trim()
     if (titles.has(title)) repeated.add(title)
     titles.add(title)
@@ -103,7 +120,7 @@ const duplicates = computed(() => {
 })
 
 const filtered = computed(() => {
-  const list = books.value.filter(
+  const list = activeBooks.value.filter(
     b => (!status.value || stateOf(b) === status.value) && (!group.value || b.group === group.value) && `${b.title} ${b.author}`.toLowerCase().includes(query.value.trim().toLowerCase())
   )
   if (sort.value === 'title') {
@@ -118,20 +135,20 @@ const pagedBooks = computed(() => {
   return filtered.value.slice(continuous.value ? 0 : start, start + pageSize.value)
 })
 
-watch([query, group, sort, status, continuous, pageSize], () => {
+watch([query, group, sort, status, continuous, pageSize, vaultMode], () => {
   page.value = 1
 })
 
-const recent = computed(() => books.value.filter(b => b.progress).slice(0, 5))
+const recent = computed(() => activeBooks.value.filter(b => b.progress).slice(0, 5))
 
 watch(totalPages, count => { page.value = Math.min(page.value, count) })
 watch(groups, list => { if (!list.includes(group.value)) group.value = '' })
-watch(books, list => {
+watch(activeBooks, list => {
   const ids = new Set(list.map(b => b.id))
   selected.value.forEach(key => { if (!ids.has(key)) selected.value.delete(key) })
   if (!list.length) finishManaging()
 })
-watch([query, group, sort, status, continuous, pageSize], finishManaging)
+watch([query, group, sort, status, continuous, pageSize, vaultMode], finishManaging)
 
 function finishManaging() {
   managing.value = false
@@ -237,6 +254,129 @@ async function upload() {
   }
 }
 
+async function openVault() {
+  if (offlineOnly.value || vaultBusy.value) return
+  vaultError.value = ''
+  error.value = ''
+  notice.value = ''
+  if (vaultUnlocked.value) {
+    vaultMode.value = true
+    cacheOpen.value = false
+    await loadPrivate(true)
+    return
+  }
+  try {
+    const st = await getVaultStatus()
+    if (st?.unlocked) {
+      vaultUnlocked.value = true
+      vaultMode.value = true
+      cacheOpen.value = false
+      await loadPrivate(true)
+      return
+    }
+  } catch {
+    // Fall through to password modal
+  }
+  vaultPassword.value = ''
+  showVaultPassword.value = false
+  showVaultModal.value = true
+  await nextTick()
+  vaultInput.value?.focus()
+}
+
+function closeVaultModal() {
+  if (vaultBusy.value) return
+  showVaultModal.value = false
+  vaultPassword.value = ''
+  vaultError.value = ''
+  showVaultPassword.value = false
+}
+
+async function submitVaultUnlock() {
+  if (vaultBusy.value) return
+  if (!vaultPassword.value) {
+    vaultError.value = '请输入登录密码'
+    vaultInput.value?.focus()
+    return
+  }
+  vaultBusy.value = true
+  vaultError.value = ''
+  try {
+    await unlockVault(vaultPassword.value)
+    vaultPassword.value = ''
+    showVaultPassword.value = false
+    showVaultModal.value = false
+    vaultUnlocked.value = true
+    vaultMode.value = true
+    cacheOpen.value = false
+    await loadPrivate(true)
+  } catch (e) {
+    vaultError.value = message(e)
+    await nextTick()
+    vaultInput.value?.focus()
+    vaultInput.value?.select()
+  } finally {
+    vaultBusy.value = false
+  }
+}
+
+async function exitVault() {
+  if (vaultBusy.value) return
+  vaultBusy.value = true
+  notice.value = ''
+  error.value = ''
+  try {
+    await lockVault()
+  } catch {
+    // Always lock local state even if request fails
+  } finally {
+    resetVaultState()
+    vaultBusy.value = false
+    void load()
+  }
+}
+
+async function togglePrivacy(targets: Book[], toPrivate: boolean) {
+  menu.value = ''
+  if (!targets.length || movingPrivacy.value || removing.value) return
+  const epoch = session.value
+  movingPrivacy.value = true
+  error.value = notice.value = ''
+  let count = 0
+  try {
+    for (const book of targets) {
+      if (epoch !== session.value) return
+      try {
+        const updated = await setBookPrivacy(book.id, toPrivate)
+        if (epoch !== session.value) return
+        moveBookPrivacyInStore(epoch, updated || book, toPrivate)
+        if (toPrivate) {
+          await removeBookCache(book.id).catch(() => {})
+        }
+        count++
+      } catch (e) {
+        error.value = `《${book.title}》操作失败：${message(e)}`
+      }
+    }
+    if (count > 0) {
+      notice.value = toPrivate
+        ? (targets.length === 1 ? '已移入隐私空间。' : `已将 ${count} 本书移入隐私空间。`)
+        : (targets.length === 1 ? '已移出隐私空间。' : `已将 ${count} 本书移出隐私空间。`)
+    }
+    if (count === targets.length) finishManaging()
+  } finally {
+    movingPrivacy.value = false
+  }
+}
+
+function refreshShelf() {
+  if (vaultMode.value) {
+    void loadPrivate(true)
+  } else {
+    void load(true)
+  }
+}
+
 async function removeBooks(targets: Book[]) {
   menu.value = ''
   if (!targets.length || removing.value) return
@@ -284,7 +424,8 @@ function attach() {
   document.addEventListener('focusin', closeMenu)
   window.addEventListener('before-route-change', remember)
   void restore()
-  void load()
+  if (vaultMode.value) void loadPrivate()
+  else void load()
 }
 function detach() {
   attached = false
@@ -307,14 +448,18 @@ onUnmounted(detach)
   <header :class="['page-header', importMode ? 'import-header' : 'shelf-header']">
     <div>
       <h1>
-        {{ importMode ? '导入书籍' : '我的书架' }}
-        <span v-if="!importMode && loaded" class="count">{{ books.length }}</span>
+        <LockOpen v-if="!importMode && vaultMode" :size="20" class="vault-title-icon" />
+        {{ importMode ? '导入书籍' : vaultMode ? '隐私空间' : '我的书架' }}
+        <span v-if="!importMode && activeLoaded" class="count">{{ activeBooks.length }}</span>
       </h1>
       
     </div>
     <div class="header-actions">
       <AppearanceControl />
-      <a v-if="!importMode" class="button primary" href="#/import">
+      <button v-if="!importMode && vaultMode" type="button" class="button secondary" :disabled="vaultBusy" @click="exitVault">
+        <Lock :size="15" />锁定退出
+      </button>
+      <a v-else-if="!importMode" class="button primary" href="#/import">
         <Plus :size="17" />导入<span class="import-label">书籍</span>
       </a>
     </div>
@@ -323,8 +468,8 @@ onUnmounted(detach)
   <div v-if="error" class="error" role="alert">
     {{ error }} <button class="text-button" @click="error = ''">关闭</button>
   </div>
-  <div v-if="!importMode && loadError" class="error" role="alert">
-    {{ loadError }} <button class="text-button" @click="load(true)">重试</button>
+  <div v-if="!importMode && activeLoadError" class="error" role="alert">
+    {{ activeLoadError }} <button class="text-button" @click="refreshShelf">重试</button>
   </div>
   <div v-if="notice" class="success" role="status">
     {{ notice }}
@@ -404,15 +549,25 @@ onUnmounted(detach)
     </div>
   </template>
 
-  <!-- 正常书架页面 -->
+  <!-- 正常书架 / 隐私空间页面 -->
   <template v-else>
     <ResumeCard v-if="!cacheOpen && !managing && recent.length" :recent="recent" />
     <div class="shelf-tools">
-      <a class="button secondary small" href="#/library?cache=1" :aria-expanded="cacheOpen"><HardDrive :size="16" />本机缓存</a>
-      <button v-if="books.length && !managing" class="button secondary small" @click="managing = true">批量管理</button>
+      <a v-if="!vaultMode" class="button secondary small" href="#/library?cache=1" :aria-expanded="cacheOpen"><HardDrive :size="16" />本机缓存</a>
+      <button v-if="activeBooks.length && !managing" class="button secondary small" @click="managing = true">批量管理</button>
       <button class="text-button shelf-display" :aria-expanded="optionsOpen" @click="optionsOpen = !optionsOpen">显示设置</button>
+      <button
+        v-if="!vaultMode && !offlineOnly"
+        type="button"
+        class="vault-trigger"
+        aria-label="隐私空间"
+        title="隐私空间"
+        @click="openVault"
+      >
+        <Lock :size="14" />
+      </button>
     </div>
-    <LibraryCache v-if="cacheOpen" />
+    <LibraryCache v-if="cacheOpen && !vaultMode" />
     <section v-if="optionsOpen" class="shelf-preferences panel">
       <label>书架密度<select v-model="density"><option value="relaxed">舒适</option><option value="standard">标准</option><option value="compact">紧凑</option></select></label>
       <label>浏览方式<select v-model="continuous"><option :value="true">连续加载</option><option :value="false">分页浏览</option></select></label>
@@ -453,7 +608,7 @@ onUnmounted(detach)
             <ListIcon :size="16" />
           </button>
         </div>
-        <button class="icon-button" @click="load(true)" :disabled="loading || refreshing" aria-label="刷新书架" title="刷新书架">
+        <button class="icon-button" @click="refreshShelf" :disabled="activeLoading || refreshing" aria-label="刷新书架" title="刷新书架">
           <RefreshCw :class="{ spin: refreshing }" :size="16" />
         </button>
       </div>
@@ -461,29 +616,41 @@ onUnmounted(detach)
 
     <div v-if="managing" class="shelf-tools selection-bar">
       <strong>已选 {{ selected.size }} 本</strong>
-      <button class="button secondary small" :disabled="removing" @click="selectPage">{{ pagedBooks.every(b => selected.has(b.id)) ? '取消本页' : '全选本页' }}</button>
-      <button class="button secondary small" :disabled="removing || !selected.size" @click="removeBooks(books.filter(b => selected.has(b.id)))"><Trash2 :size="15" />移除</button>
-      <button class="text-button" :disabled="removing" @click="finishManaging">取消</button>
+      <button class="button secondary small" :disabled="removing || movingPrivacy" @click="selectPage">{{ pagedBooks.every(b => selected.has(b.id)) ? '取消本页' : '全选本页' }}</button>
+      <button v-if="!offlineOnly" class="button secondary small" :disabled="removing || movingPrivacy || !selected.size" @click="togglePrivacy(activeBooks.filter(b => selected.has(b.id)), !vaultMode)">
+        <component :is="vaultMode ? LockOpen : Lock" :size="15" />{{ vaultMode ? '移出隐私空间' : '移入隐私空间' }}
+      </button>
+      <button class="button secondary small" :disabled="removing || movingPrivacy || !selected.size" @click="removeBooks(activeBooks.filter(b => selected.has(b.id)))"><Trash2 :size="15" />移除</button>
+      <button class="text-button" :disabled="removing || movingPrivacy" @click="finishManaging">取消</button>
     </div>
-    <div v-if="loading && !books.length" class="book-grid" aria-label="正在加载书架" aria-busy="true">
+    <div v-if="activeLoading && !activeBooks.length" class="book-grid" aria-label="正在加载书架" aria-busy="true">
       <div v-for="n in 6" :key="n" class="skeleton-book">
         <div class="skeleton"></div>
         <span class="skeleton"></span>
       </div>
     </div>
 
-    <!-- 空书架 -->
-    <section v-else-if="!books.length && loaded" class="empty shelf-empty">
-      <span class="round-icon"><Library :size="32" /></span>
-      <h2>暂无书籍</h2>
+    <!-- 空书架 / 空隐私空间 -->
+    <section v-else-if="!activeBooks.length && activeLoaded" class="empty shelf-empty">
+      <span class="round-icon">
+        <Lock v-if="vaultMode" :size="28" />
+        <Library v-else :size="32" />
+      </span>
+      <h2>{{ vaultMode ? '隐私空间暂无书籍' : '暂无书籍' }}</h2>
+      <p v-if="vaultMode" class="muted">在普通书架点击书籍右上角 ··· 选择「移入隐私空间」，即可将书籍收纳于此。</p>
       <div class="actions">
-        <a class="button primary" href="#/import"><Plus :size="18" />导入书籍</a>
-        <a class="button secondary" href="#/search">搜索书籍<ArrowUpRight :size="17" /></a>
+        <template v-if="vaultMode">
+          <button class="button secondary" :disabled="vaultBusy" @click="exitVault">锁定并返回书架</button>
+        </template>
+        <template v-else>
+          <a class="button primary" href="#/import"><Plus :size="18" />导入书籍</a>
+          <a class="button secondary" href="#/search">搜索书籍<ArrowUpRight :size="17" /></a>
+        </template>
       </div>
     </section>
 
     <!-- 筛选无匹配结果：联动搜索引导 -->
-    <section v-else-if="!filtered.length && loaded" class="empty filter-empty">
+    <section v-else-if="!filtered.length && activeLoaded" class="empty filter-empty">
       <Search :size="32" />
       <h2>{{ query ? `未找到“${query}”` : '这个分类还没有书' }}</h2>
       <div class="actions">
@@ -524,8 +691,9 @@ onUnmounted(detach)
               <div v-if="menu === book.id" class="shelf-options">
                 <a :href="`#/read/${id(book.id)}`">{{ book.progress ? '继续阅读' : '立即阅读' }}</a>
                 <a :href="`#/book/${id(book.id)}`">书籍详情与目录</a>
+                <button v-if="!offlineOnly" :disabled="removing || movingPrivacy" @click="togglePrivacy([book], !vaultMode)">{{ vaultMode ? '移出隐私空间' : '移入隐私空间' }}</button>
                 <button @click="menu = ''; managing = true; toggle(book)">批量管理</button>
-                <button :disabled="removing" @click="removeBooks([book])">从书架移除</button>
+                <button :disabled="removing || movingPrivacy" @click="removeBooks([book])">从书架移除</button>
               </div>
             </template>
           </div>
@@ -567,11 +735,146 @@ onUnmounted(detach)
         共 {{ filtered.length }} 本
       </footer>
     </template>
+
+    <!-- 隐私空间密码解锁弹窗 -->
+    <div v-if="showVaultModal" class="vault-backdrop" role="presentation" @click.self="closeVaultModal" @keydown.esc="closeVaultModal">
+      <form class="vault-modal panel" role="dialog" aria-modal="true" aria-labelledby="vault-modal-title" @submit.prevent="submitVaultUnlock">
+        <div class="vault-modal-head">
+          <div class="vault-modal-title-wrap">
+            <Lock :size="17" />
+            <h2 id="vault-modal-title">隐私空间</h2>
+          </div>
+          <button type="button" class="icon-button" aria-label="关闭" :disabled="vaultBusy" @click="closeVaultModal">
+            <X :size="17" />
+          </button>
+        </div>
+        <p class="vault-modal-desc">输入当前账号的登录密码以解锁隐私书架。</p>
+        <div class="vault-input-wrap">
+          <input
+            ref="vaultInput"
+            v-model="vaultPassword"
+            :type="showVaultPassword ? 'text' : 'password'"
+            autocomplete="current-password"
+            placeholder="请输入登录密码"
+            :disabled="vaultBusy"
+            aria-label="登录密码"
+          />
+          <button
+            type="button"
+            class="icon-button vault-eye-btn"
+            :aria-label="showVaultPassword ? '隐藏密码' : '显示密码'"
+            @click="showVaultPassword = !showVaultPassword"
+          >
+            <EyeOff v-if="showVaultPassword" :size="16" />
+            <Eye v-else :size="16" />
+          </button>
+        </div>
+        <p v-if="vaultError" class="vault-error" role="alert">{{ vaultError }}</p>
+        <div class="vault-modal-actions">
+          <button type="button" class="button secondary" :disabled="vaultBusy" @click="closeVaultModal">取消</button>
+          <button type="submit" class="button primary" :disabled="vaultBusy">
+            <LoaderCircle v-if="vaultBusy" class="spin" :size="16" />
+            <span>{{ vaultBusy ? '验证中…' : '解锁进入' }}</span>
+          </button>
+        </div>
+      </form>
+    </div>
   </template>
 </template>
 
 <style scoped>
 .shelf-tools { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+.vault-title-icon { display: inline-block; vertical-align: -3px; margin-right: 4px; opacity: 0.72; }
+.vault-trigger {
+  margin-left: auto;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted, currentColor);
+  opacity: 0.34;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: opacity 0.2s ease, background-color 0.2s ease;
+}
+.vault-trigger:hover,
+.vault-trigger:focus-visible {
+  opacity: 0.82;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.vault-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.vault-modal {
+  width: 100%;
+  max-width: 360px;
+  padding: 20px;
+  border-radius: 18px;
+  box-shadow: var(--shadow-modal);
+}
+.vault-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.vault-modal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.vault-modal-title-wrap h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.vault-modal-desc {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.vault-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.vault-input-wrap input {
+  width: 100%;
+  padding-right: 42px;
+}
+.vault-eye-btn {
+  position: absolute;
+  right: 4px;
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+.vault-error {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--danger, #b94539);
+}
+.vault-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
 .selection-bar { position: sticky; top: 64px; z-index: 6; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 13px; }
 .shelf-item { position: relative; min-width: 0; overflow: visible; cursor: default; user-select: none; -webkit-touch-callout: none; }
 .shelf-item.chosen { outline: 2px solid var(--primary, #258478); border-radius: 12px; }

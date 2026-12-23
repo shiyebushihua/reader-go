@@ -9,14 +9,80 @@ import (
 	"os"
 	"path/filepath"
 	"readergo/internal/engine"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
+)
+
+const (
+	defaultChapterCacheConcurrency = 8
+	maxChapterCacheConcurrency     = 16
+	preloadChapterConcurrency      = 4
 )
 
 type CacheChaptersReq struct {
 	FromOrdinal int      `json:"fromOrdinal"`
 	Count       int      `json:"count"`
 	ChapterIDs  []string `json:"chapterIds"`
+	Concurrency int      `json:"concurrency"`
+}
+
+func (s *Server) fetchChapterContent(ctx context.Context, src engine.Source, chapURL, nextURL string) (string, error) {
+	if s.fetchChapter != nil {
+		return s.fetchChapter(ctx, src, chapURL, nextURL)
+	}
+	return s.engine.Content(ctx, src, chapURL, nextURL)
+}
+
+func resolveCacheConcurrency(requested int) int {
+	n := requested
+	if n <= 0 {
+		if raw := strings.TrimSpace(os.Getenv("READER_CACHE_CONCURRENCY")); raw != "" {
+			if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+				n = parsed
+			}
+		}
+	}
+	if n <= 0 {
+		n = defaultChapterCacheConcurrency
+	}
+	if n > maxChapterCacheConcurrency {
+		n = maxChapterCacheConcurrency
+	}
+	return n
+}
+
+func writeFileAtomic(dest string, data []byte) error {
+	dir := filepath.Dir(dest)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".chap-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Chmod(0600); err != nil {
+		tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, dest); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 func (s *Server) cacheChapters(w http.ResponseWriter, r *http.Request) error {
@@ -25,7 +91,7 @@ func (s *Server) cacheChapters(w http.ResponseWriter, r *http.Request) error {
 		return e
 	}
 	if b.Kind != "online" {
-		respond(w, map[string]any{"ok": true, "cached": 0, "message": "本地书籍已全部在本地存储"})
+		respond(w, map[string]any{"ok": true, "cached": 0, "skipped": 0, "failed": 0, "total": 0, "message": "本地书籍已全部在本地存储"})
 		return nil
 	}
 
@@ -35,8 +101,8 @@ func (s *Server) cacheChapters(w http.ResponseWriter, r *http.Request) error {
 	if req.Count <= 0 {
 		req.Count = 50
 	}
-	if req.Count > 200 {
-		req.Count = 200
+	if req.Count > 500 {
+		req.Count = 500
 	}
 
 	var rows *sql.Rows
@@ -59,8 +125,8 @@ func (s *Server) cacheChapters(w http.ResponseWriter, r *http.Request) error {
 	defer rows.Close()
 
 	type targetChap struct {
-		ID, Title, URL string
-		Ordinal        int
+		ID, Title, URL, NextURL string
+		Ordinal                 int
 	}
 	targets := []targetChap{}
 	for rows.Next() {
@@ -78,33 +144,84 @@ func (s *Server) cacheChapters(w http.ResponseWriter, r *http.Request) error {
 	cacheDir := filepath.Join(s.cfg.DataDir, "cache", "books", b.ID)
 	_ = os.MkdirAll(cacheDir, 0700)
 
-	cachedCount := 0
-	skipCount := 0
-	for i, ch := range targets {
+	// Pre-resolve nextURLs before launching concurrent workers to avoid per-worker DB queries.
+	for i := range targets {
+		if i+1 < len(targets) {
+			targets[i].NextURL = targets[i+1].URL
+		} else {
+			_ = s.db.QueryRowContext(r.Context(), "SELECT url FROM chapters WHERE book_id=? AND ordinal > ? ORDER BY ordinal ASC LIMIT 1", b.ID, targets[i].Ordinal).Scan(&targets[i].NextURL)
+		}
+	}
+
+	var cachedCount atomic.Int64
+	var skipCount atomic.Int64
+	var failedCount atomic.Int64
+
+	pending := make([]targetChap, 0, len(targets))
+	for _, ch := range targets {
 		destFile := filepath.Join(cacheDir, ch.ID+".txt")
 		if fi, err := os.Stat(destFile); err == nil && fi.Size() > 0 {
-			skipCount++
+			skipCount.Add(1)
 			continue
 		}
-		var nextURL string
-		if i+1 < len(targets) {
-			nextURL = targets[i+1].URL
-		} else {
-			_ = s.db.QueryRowContext(r.Context(), "SELECT url FROM chapters WHERE book_id=? AND ordinal > ? ORDER BY ordinal ASC LIMIT 1", b.ID, ch.Ordinal).Scan(&nextURL)
+		pending = append(pending, ch)
+	}
+
+	if len(pending) > 0 {
+		workers := resolveCacheConcurrency(req.Concurrency)
+		if workers > len(pending) {
+			workers = len(pending)
 		}
-		content, err := s.engine.Content(r.Context(), engine.Source{ID: src.ID, Rule: src.Rule}, ch.URL, nextURL)
-		if err == nil && len(content) > 0 {
-			_ = os.WriteFile(destFile, []byte(content), 0600)
-			cachedCount++
+		jobs := make(chan targetChap, len(pending))
+		for _, ch := range pending {
+			jobs <- ch
 		}
-		time.Sleep(30 * time.Millisecond)
+		close(jobs)
+
+		engineSrc := engine.Source{ID: src.ID, Rule: src.Rule}
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for i := 0; i < workers; i++ {
+			go func() {
+				defer wg.Done()
+				for ch := range jobs {
+					if r.Context().Err() != nil {
+						return
+					}
+					destFile := filepath.Join(cacheDir, ch.ID+".txt")
+					if fi, err := os.Stat(destFile); err == nil && fi.Size() > 0 {
+						skipCount.Add(1)
+						continue
+					}
+					inflightKey := b.ID + ":" + ch.ID
+					if _, loaded := s.cachingChaps.LoadOrStore(inflightKey, struct{}{}); loaded {
+						skipCount.Add(1)
+						continue
+					}
+					content, err := s.fetchChapterContent(r.Context(), engineSrc, ch.URL, ch.NextURL)
+					if err == nil && len(content) > 0 {
+						if writeErr := writeFileAtomic(destFile, []byte(content)); writeErr == nil {
+							cachedCount.Add(1)
+						} else {
+							failedCount.Add(1)
+						}
+					} else {
+						failedCount.Add(1)
+					}
+					s.cachingChaps.Delete(inflightKey)
+				}
+			}()
+		}
+		wg.Wait()
 	}
 
 	respond(w, map[string]any{
-		"ok":      true,
-		"cached":  cachedCount,
-		"skipped": skipCount,
-		"total":   len(targets),
+		"ok":          true,
+		"cached":      cachedCount.Load(),
+		"skipped":     skipCount.Load(),
+		"failed":      failedCount.Load(),
+		"total":       len(targets),
+		"concurrency": resolveCacheConcurrency(req.Concurrency),
 	})
 	return nil
 }
@@ -152,7 +269,7 @@ func (s *Server) preloadUpcomingChapters(bookID, sourceID string, currentOrdinal
 	defer rows.Close()
 
 	type chapItem struct {
-		id, url string
+		id, url, nextURL string
 	}
 	var queue []chapItem
 	for rows.Next() {
@@ -173,24 +290,56 @@ func (s *Server) preloadUpcomingChapters(bookID, sourceID string, currentOrdinal
 	cacheDir := filepath.Join(s.cfg.DataDir, "cache", "books", bookID)
 	_ = os.MkdirAll(cacheDir, 0700)
 
-	for i, ci := range queue {
-		select {
-		case <-ctx.Done():
-			return
-		default:
+	pending := make([]chapItem, 0, len(queue))
+	for i := range queue {
+		if i+1 < len(queue) {
+			queue[i].nextURL = queue[i+1].url
 		}
-		destFile := filepath.Join(cacheDir, ci.id+".txt")
+		destFile := filepath.Join(cacheDir, queue[i].id+".txt")
 		if fi, err := os.Stat(destFile); err == nil && fi.Size() > 0 {
 			continue
 		}
-		var nextURL string
-		if i+1 < len(queue) {
-			nextURL = queue[i+1].url
-		}
-		text, err := s.engine.Content(ctx, engine.Source{ID: sourceID, Rule: json.RawMessage(rule)}, ci.url, nextURL)
-		if err == nil && len(text) > 0 {
-			_ = os.WriteFile(destFile, []byte(text), 0600)
-		}
-		time.Sleep(50 * time.Millisecond)
+		pending = append(pending, queue[i])
 	}
+	if len(pending) == 0 {
+		return
+	}
+
+	workers := preloadChapterConcurrency
+	if workers > len(pending) {
+		workers = len(pending)
+	}
+	jobs := make(chan chapItem, len(pending))
+	for _, ci := range pending {
+		jobs <- ci
+	}
+	close(jobs)
+
+	engineSrc := engine.Source{ID: sourceID, Rule: json.RawMessage(rule)}
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			for ci := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				destFile := filepath.Join(cacheDir, ci.id+".txt")
+				if fi, err := os.Stat(destFile); err == nil && fi.Size() > 0 {
+					continue
+				}
+				inflightKey := bookID + ":" + ci.id
+				if _, loaded := s.cachingChaps.LoadOrStore(inflightKey, struct{}{}); loaded {
+					continue
+				}
+				text, err := s.fetchChapterContent(ctx, engineSrc, ci.url, ci.nextURL)
+				if err == nil && len(text) > 0 {
+					_ = writeFileAtomic(destFile, []byte(text))
+				}
+				s.cachingChaps.Delete(inflightKey)
+			}
+		}()
+	}
+	wg.Wait()
 }

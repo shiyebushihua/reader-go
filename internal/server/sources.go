@@ -26,14 +26,16 @@ type Source struct {
 
 func (s *Server) source(ctx context.Context, uid, id string, enabled bool) (Source, error) {
 	var v Source
+	var rawRule []byte
 	q := "SELECT id,name,url,group_name,enabled,rule,updated_at FROM sources WHERE id=? AND user_id=?"
 	if enabled {
 		q += " AND enabled=TRUE"
 	}
-	e := s.db.QueryRowContext(ctx, q, id, uid).Scan(&v.ID, &v.Name, &v.URL, &v.Group, &v.Enabled, &v.Rule, &v.UpdatedAt)
+	e := s.db.QueryRowContext(ctx, q, id, uid).Scan(&v.ID, &v.Name, &v.URL, &v.Group, &v.Enabled, &rawRule, &v.UpdatedAt)
 	if errors.Is(e, sql.ErrNoRows) {
 		return v, fail(404, "SOURCE_NOT_FOUND", "书源不存在或已禁用")
 	}
+	v.Rule = json.RawMessage(rawRule)
 	return v, e
 }
 

@@ -19,6 +19,7 @@ type Book struct {
 	Intro        string    `json:"intro"`
 	Kind         string    `json:"kind"`
 	Group        string    `json:"group"`
+	IsPrivate    bool      `json:"isPrivate"`
 	SourceID     string    `json:"sourceId"`
 	URL          string    `json:"url"`
 	ChapterCount int       `json:"chapterCount"`
@@ -27,7 +28,7 @@ type Book struct {
 	SourceName   string    `json:"sourceName,omitempty"`
 }
 
-const bookQuery = `SELECT b.id,b.title,b.author,b.cover,b.intro,b.kind,b.group_name,
+const bookQuery = `SELECT b.id,b.title,b.author,b.cover,b.intro,b.kind,b.group_name,b.is_private,
     COALESCE(b.source_id,''),b.url,b.created_at,
     (SELECT COUNT(*) FROM chapters c WHERE c.book_id=b.id),
     p.chapter_id,p.position,p.version,COALESCE(pc.title,''),COALESCE(pc.ordinal,-1),COALESCE(src.name,'')
@@ -45,7 +46,7 @@ func scanBook(row scanner) (Book, error) {
 	var ch sql.NullString
 	var pos sql.NullFloat64
 	var ver sql.NullInt64
-	e := row.Scan(&b.ID, &b.Title, &b.Author, &b.Cover, &b.Intro, &b.Kind, &b.Group, &b.SourceID, &b.URL, &b.CreatedAt,
+	e := row.Scan(&b.ID, &b.Title, &b.Author, &b.Cover, &b.Intro, &b.Kind, &b.Group, &b.IsPrivate, &b.SourceID, &b.URL, &b.CreatedAt,
 		&b.ChapterCount, &ch, &pos, &ver, &p.ChapterTitle, &p.ChapterIndex, &b.SourceName)
 	if ch.Valid {
 		p.ChapterID, p.Position, p.Version = ch.String, pos.Float64, ver.Int64
@@ -62,11 +63,29 @@ func (s *Server) book(ctx context.Context, uid, bid string) (Book, error) {
 	if errors.Is(e, sql.ErrNoRows) {
 		return b, fail(404, "BOOK_NOT_FOUND", "书籍不存在")
 	}
-	return b, e
+	if e != nil {
+		return b, e
+	}
+	if b.IsPrivate {
+		if unlocked, _ := s.isVaultUnlockedCtx(ctx); !unlocked {
+			return Book{}, fail(403, "VAULT_LOCKED", "该书籍位于隐私空间，请先在书架验证密码解锁")
+		}
+	}
+	return b, nil
 }
 
 func (s *Server) books(w http.ResponseWriter, r *http.Request) error {
-	rows, e := s.db.QueryContext(r.Context(), bookQuery+"WHERE b.user_id=? ORDER BY COALESCE(p.updated_at,b.created_at) DESC,b.id", current(r).ID)
+	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
+	var whereClause string
+	if scope == "private" {
+		if unlocked, _ := s.isVaultUnlockedCtx(r.Context()); !unlocked {
+			return fail(403, "VAULT_LOCKED", "请先验证密码进入隐私空间")
+		}
+		whereClause = "WHERE b.user_id=? AND b.is_private=TRUE ORDER BY COALESCE(p.updated_at,b.created_at) DESC,b.id"
+	} else {
+		whereClause = "WHERE b.user_id=? AND b.is_private=FALSE ORDER BY COALESCE(p.updated_at,b.created_at) DESC,b.id"
+	}
+	rows, e := s.db.QueryContext(r.Context(), bookQuery+whereClause, current(r).ID)
 	if e != nil {
 		return e
 	}
@@ -98,20 +117,35 @@ func (s *Server) getBook(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) updateBook(w http.ResponseWriter, r *http.Request) error {
-	if _, e := s.book(r.Context(), current(r).ID, r.PathValue("id")); e != nil {
+	b, e := s.book(r.Context(), current(r).ID, r.PathValue("id"))
+	if e != nil {
 		return e
 	}
-	var v struct{ Group string }
+	var v struct {
+		Group     *string `json:"group"`
+		IsPrivate *bool   `json:"isPrivate"`
+	}
 	if e := decode(w, r, &v); e != nil {
 		return e
 	}
-	if len(v.Group) > 255 {
-		return fail(400, "GROUP", "分组名称过长")
+	newGroup := b.Group
+	if v.Group != nil {
+		if len(*v.Group) > 255 {
+			return fail(400, "GROUP", "分组名称过长")
+		}
+		newGroup = *v.Group
 	}
-	if _, e := s.db.ExecContext(r.Context(), "UPDATE books SET group_name=? WHERE id=? AND user_id=?", v.Group, r.PathValue("id"), current(r).ID); e != nil {
+	newPrivate := b.IsPrivate
+	if v.IsPrivate != nil {
+		newPrivate = *v.IsPrivate
+	}
+	if _, e := s.db.ExecContext(r.Context(), "UPDATE books SET group_name=?,is_private=? WHERE id=? AND user_id=?", newGroup, newPrivate, b.ID, current(r).ID); e != nil {
 		return e
 	}
-	return s.getBook(w, r)
+	b.Group = newGroup
+	b.IsPrivate = newPrivate
+	respond(w, b)
+	return nil
 }
 
 func (s *Server) deleteBook(w http.ResponseWriter, r *http.Request) error {

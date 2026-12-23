@@ -87,7 +87,7 @@ docker run -d \
 services:
   reader:
     # Pin a release tag for predictable upgrades and rollbacks (or swap ghcr.io for ghcr.1ms.run in mainland China)
-    image: ghcr.io/shiyebushihua/reader-go:0.0.41
+    image: ghcr.io/shiyebushihua/reader-go:0.0.42
     container_name: reader-go
     restart: unless-stopped
     init: true
@@ -158,6 +158,7 @@ Open the home page in a browser, enter your `READER_SETUP_TOKEN`, and create the
 | `READER_DB_PASSWORD` | — | If MySQL | MySQL password |
 | `READER_UPDATE_CHECK` | `true` | No | Enable background version update check (`false` for air-gapped environments) |
 | `READER_UPDATE_REPO` | `shiyebushihua/reader-go` | No | GitHub repository (`owner/repo`) queried for latest releases |
+| `READER_CACHE_CONCURRENCY` | `8` | No | Concurrent worker count for server-side batch chapter caching (`1`–`16`) |
 
 ---
 

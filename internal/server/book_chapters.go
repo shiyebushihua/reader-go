@@ -92,7 +92,7 @@ func (s *Server) content(w http.ResponseWriter, r *http.Request) error {
 			} else {
 				var nextChapterURL string
 				_ = s.db.QueryRowContext(r.Context(), "SELECT url FROM chapters WHERE book_id=? AND ordinal > ? ORDER BY ordinal ASC LIMIT 1", b.ID, ch.Index).Scan(&nextChapterURL)
-				content, e = s.engine.Content(r.Context(), engine.Source{ID: src.ID, Rule: src.Rule}, url, nextChapterURL)
+				content, e = s.fetchChapterContent(r.Context(), engine.Source{ID: src.ID, Rule: src.Rule}, url, nextChapterURL)
 				if e != nil {
 					if len(cachedData) > 0 {
 						content = string(cachedData)
@@ -100,13 +100,14 @@ func (s *Server) content(w http.ResponseWriter, r *http.Request) error {
 						return fail(422, "CONTENT", "正文抓取失败，书源可能已失效或使用不支持的规则")
 					}
 				} else {
-					_ = os.MkdirAll(filepath.Dir(cacheFile), 0700)
-					_ = os.WriteFile(cacheFile, []byte(content), 0600)
+					_ = writeFileAtomic(cacheFile, []byte(content))
 				}
 			}
 		}
 		content = engine.PurifyContent(content)
-		go s.preloadUpcomingChapters(b.ID, b.SourceID, ch.Index, 3)
+		if r.URL.Query().Get("prefetch") != "0" {
+			go s.preloadUpcomingChapters(b.ID, b.SourceID, ch.Index, 4)
+		}
 	} else {
 		f, e := os.Open(filepath.Join(s.cfg.DataDir, "books", b.ID, ch.ID+".txt"))
 		if e != nil {

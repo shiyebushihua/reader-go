@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS books (
     intro TEXT NOT NULL,
     kind TEXT NOT NULL,
     group_name TEXT NOT NULL DEFAULT '',
+    is_private INTEGER NOT NULL DEFAULT 0,
     source_id TEXT NULL,
     url TEXT NOT NULL,
     identity_hash TEXT NOT NULL,
@@ -221,6 +222,46 @@ func OpenDBWithConfig(c Config) (*sql.DB, DBDriver, error) {
 	return db, driver, nil
 }
 
+func EnsureBooksPrivateSchema(ctx context.Context, db *sql.DB, driver DBDriver) error {
+	if driver == DriverSQLite {
+		rows, err := db.QueryContext(ctx, "PRAGMA table_info(books)")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		hasCol := false
+		for rows.Next() {
+			var cid int
+			var name, ctype string
+			var notnull, pk int
+			var dflt sql.NullString
+			if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err == nil && name == "is_private" {
+				hasCol = true
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if !hasCol {
+			if _, err := db.ExecContext(ctx, "ALTER TABLE books ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0"); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	var hasCol int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='books' AND COLUMN_NAME='is_private'").Scan(&hasCol); err != nil {
+		return err
+	}
+	if hasCol == 0 {
+		if _, err := db.ExecContext(ctx, "ALTER TABLE books ADD COLUMN is_private BOOLEAN NOT NULL DEFAULT FALSE AFTER group_name"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func MigrateDB(ctx context.Context, db *sql.DB, driver DBDriver) error {
 	if driver == DriverSQLite {
 		for _, stmt := range strings.Split(sqliteSchema, ";") {
@@ -232,7 +273,7 @@ func MigrateDB(ctx context.Context, db *sql.DB, driver DBDriver) error {
 				return fmt.Errorf("sqlite migration failed on '%s': %w", stmt, err)
 			}
 		}
-		return nil
+		return EnsureBooksPrivateSchema(ctx, db, driver)
 	}
 
 	conn, e := db.Conn(ctx)
@@ -253,5 +294,8 @@ func MigrateDB(ctx context.Context, db *sql.DB, driver DBDriver) error {
 			return fmt.Errorf("schema migration failed: %w", e)
 		}
 	}
-	return EnsureUserSourcesSchema(ctx, db)
+	if err := EnsureUserSourcesSchema(ctx, db); err != nil {
+		return err
+	}
+	return EnsureBooksPrivateSchema(ctx, db, driver)
 }

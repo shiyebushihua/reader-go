@@ -1,5 +1,5 @@
 import { ref, shallowRef } from 'vue'
-import { api, message } from '../api'
+import { api, ApiError, message } from '../api'
 import type { Book } from '../types'
 import { offlineOnly, cachedShelf } from '../offline'
 
@@ -13,6 +13,15 @@ export const session = ref(0)
 let pending: Promise<void> | undefined
 let freshUntil = 0
 
+// Private shelf (vault) state — kept strictly in memory and wiped on lock/logout.
+export const vaultMode = ref(false)
+export const vaultUnlocked = ref(false)
+export const privateBooks = shallowRef<Book[]>([])
+export const privateLoaded = ref(false)
+export const privateLoading = ref(false)
+export const privateLoadError = ref('')
+let privatePending: Promise<void> | undefined
+
 export function invalidateShelf() {
   freshUntil = 0
   invalidateRead()
@@ -24,9 +33,20 @@ function invalidateRead() {
   loadError.value = ''
 }
 
+export function resetVaultState() {
+  privatePending = undefined
+  vaultMode.value = false
+  vaultUnlocked.value = false
+  privateBooks.value = []
+  privateLoaded.value = false
+  privateLoading.value = false
+  privateLoadError.value = ''
+}
+
 export function clearShelfCache() {
   session.value++
   invalidateShelf()
+  resetVaultState()
   books.value = []
   loaded.value = false
 }
@@ -61,14 +81,65 @@ export function load(manual = false) {
   return request
 }
 
+export function loadPrivate(manual = false) {
+  if (offlineOnly.value) {
+    resetVaultState()
+    return Promise.resolve()
+  }
+  if (manual && privateLoaded.value) refreshing.value = true
+  if (privatePending) return privatePending
+  privateLoading.value = !privateLoaded.value
+  privateLoadError.value = ''
+  const request = api<Book[]>('/books?scope=private').then(list => {
+    if (privatePending !== request) return
+    privateBooks.value = list || []
+    privateLoaded.value = true
+    vaultUnlocked.value = true
+  }).catch(e => {
+    if (privatePending !== request) return
+    if (e instanceof ApiError && e.code === 'VAULT_LOCKED') {
+      resetVaultState()
+      return
+    }
+    privateLoadError.value = `加载隐私空间失败：${message(e)}`
+  }).finally(() => {
+    if (privatePending !== request) return
+    privatePending = undefined
+    privateLoading.value = refreshing.value = false
+  })
+  privatePending = request
+  return request
+}
+
 export function updateShelf(epoch: number, bookId: string, added?: Book) {
   if (epoch !== session.value) return
+  if (added?.isPrivate) {
+    privatePending = undefined
+    privateBooks.value = [added, ...privateBooks.value.filter(b => b.id !== bookId)]
+    books.value = books.value.filter(b => b.id !== bookId)
+    return
+  }
   const retry = !!pending && !loaded.value
   invalidateRead()
   const rest = books.value.filter(b => b.id !== bookId)
   books.value = added ? [added, ...rest] : rest
+  privateBooks.value = privateBooks.value.filter(b => b.id !== bookId)
   loaded.value = true
   if (retry) void load()
+}
+
+export function moveBookPrivacyInStore(epoch: number, book: Book, toPrivate: boolean) {
+  if (epoch !== session.value) return
+  const updated: Book = { ...book, isPrivate: toPrivate }
+  if (toPrivate) {
+    books.value = books.value.filter(b => b.id !== book.id)
+    if (vaultUnlocked.value) {
+      privateBooks.value = [updated, ...privateBooks.value.filter(b => b.id !== book.id)]
+    }
+  } else {
+    privateBooks.value = privateBooks.value.filter(b => b.id !== book.id)
+    books.value = [updated, ...books.value.filter(b => b.id !== book.id)]
+  }
 }
 
 export function progressInfo(book: Book) {

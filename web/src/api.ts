@@ -3,15 +3,18 @@ export const offlineOnly = ref(false)
 export class ApiError extends Error { constructor(public status:number, public code:string, message:string) { super(message) } }
 export function csrfToken() { const entry = document.cookie.split(';').map(x=>x.trim()).find(x=>x.startsWith('reader_csrf=')); if (!entry) return ''; try { return decodeURIComponent(entry.slice('reader_csrf='.length)) } catch { return entry.slice('reader_csrf='.length) } }
 export interface ApiMeta { warnings?: Array<{sourceId?:string; message:string}> }
-export async function api<T>(path:string, method='GET', body?:unknown, onMeta?:(meta:ApiMeta)=>void):Promise<T> {
+export async function api<T>(path:string, method='GET', body?:unknown, onMeta?:(meta:ApiMeta)=>void, signal?:AbortSignal):Promise<T> {
   if (offlineOnly.value && !(method === 'GET' && path === '/auth/me')) throw new ApiError(0, 'OFFLINE', '当前为本机阅读模式，请先重新连接。')
   const headers:Record<string,string> = { Accept:'application/json' }
   if (method !== 'GET') headers['X-CSRF-Token'] = csrfToken()
   const multipart = body instanceof FormData
   if (body !== undefined && !multipart) headers['Content-Type']='application/json'
   let response:Response
-  try { response = await fetch(`/api/v1${path}`, { method, headers, credentials:'same-origin', body:body === undefined ? undefined : multipart ? body : JSON.stringify(body) }) }
-  catch { throw new ApiError(0,'NETWORK','无法连接服务，请检查网络后重试。') }
+  try { response = await fetch(`/api/v1${path}`, { method, headers, credentials:'same-origin', body:body === undefined ? undefined : multipart ? body : JSON.stringify(body), signal }) }
+  catch {
+    if (signal?.aborted) throw new ApiError(0,'ABORTED','请求已取消。')
+    throw new ApiError(0,'NETWORK','无法连接服务，请检查网络后重试。')
+  }
   const payload = await response.json().catch(()=>null)
   if (!response.ok) {
     if (response.status === 401 && path !== '/auth/login' && path !== '/auth/me') window.dispatchEvent(new Event('session-expired'))
@@ -100,8 +103,8 @@ export async function streamSearch(
 export const getBookSources = (bookId: string) => api<import('./types').BookSourceCandidate[]>(`/books/${encodeURIComponent(bookId)}/sources`)
 export const changeBookSource = (bookId: string, payload: { sourceId: string; url: string; currentChapterTitle?: string }) =>
   api<{ ok: boolean; currentChapterId: string; chapterCount: number; sourceName: string }>(`/books/${encodeURIComponent(bookId)}/change-source`, 'POST', payload)
-export const cacheBookChapters = (bookId: string, payload: { fromOrdinal?: number; count?: number; chapterIds?: string[] }) =>
-  api<{ ok: boolean; cached: number; skipped: number; total: number }>(`/books/${encodeURIComponent(bookId)}/cache`, 'POST', payload)
+export const cacheBookChapters = (bookId: string, payload: { fromOrdinal?: number; count?: number; chapterIds?: string[]; concurrency?: number }) =>
+  api<{ ok: boolean; cached: number; skipped: number; failed?: number; total: number; concurrency?: number }>(`/books/${encodeURIComponent(bookId)}/cache`, 'POST', payload)
 export const getBookCacheStatus = (bookId: string) =>
   api<import('./types').BookCacheStatus>(`/books/${encodeURIComponent(bookId)}/cache/status`)
 
@@ -111,3 +114,8 @@ export const createBookmark = (bookId: string, payload: { chapterId: string; pos
 export const deleteBookmark = (bookmarkId: string) =>
   api<{ ok: boolean }>(`/bookmarks/${encodeURIComponent(bookmarkId)}`, 'DELETE')
 export const getExportUrl = (bookId: string) => `/api/v1/books/${encodeURIComponent(bookId)}/export`
+export const getVaultStatus = () => api<import('./types').VaultStatus>('/vault/status')
+export const unlockVault = (password: string) => api<import('./types').VaultStatus>('/vault/unlock', 'POST', { password })
+export const lockVault = () => api<import('./types').VaultStatus>('/vault/lock', 'POST')
+export const setBookPrivacy = (bookId: string, isPrivate: boolean) =>
+  api<import('./types').Book>(`/books/${encodeURIComponent(bookId)}`, 'PATCH', { isPrivate })

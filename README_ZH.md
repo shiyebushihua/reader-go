@@ -96,7 +96,7 @@ docker run -d \
 services:
   reader:
     # 推荐锁定具体版本号便于升级与回滚；国内服务器可将 ghcr.io 替换为 ghcr.1ms.run
-    image: ghcr.io/shiyebushihua/reader-go:0.0.41
+    image: ghcr.io/shiyebushihua/reader-go:0.0.42
     container_name: reader-go
     restart: unless-stopped
     init: true
@@ -187,6 +187,7 @@ go run ./cmd/reader
 | `READER_DB_PASSWORD` | — | MySQL 时必填 | MySQL 密码 |
 | `READER_UPDATE_CHECK` | `true` | 否 | 是否启用后台静默版本检查（离线/内网部署可设为 `false`） |
 | `READER_UPDATE_REPO` | `shiyebushihua/reader-go` | 否 | 版本检查对应的 GitHub 仓库（`owner/repo`） |
+| `READER_CACHE_CONCURRENCY` | `8` | 否 | 服务端批量缓存章节并发线程数（默认 `8`，范围 `1`–`16`） |
 
 ---
 

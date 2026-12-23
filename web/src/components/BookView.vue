@@ -15,9 +15,11 @@ import {
   LoaderCircle,
   ChevronDown,
   ChevronUp,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Lock,
+  LockOpen
 } from 'lucide-vue-next'
-import { api, id, message, getExportUrl, streamSearch } from '../api'
+import { api, ApiError, id, message, getExportUrl, streamSearch, setBookPrivacy, offlineOnly } from '../api'
 import type { Book, Chapter, Source, SearchResult } from '../types'
 import { showConfirm } from '../confirm'
 import {
@@ -32,11 +34,13 @@ import {
 import BookCover from './BookCover.vue'
 import ChangeSourceModal from './ChangeSourceModal.vue'
 
-import { books, session, updateShelf } from '../stores/library'
+import { books, privateBooks, vaultUnlocked, session, updateShelf, moveBookPrivacyInStore } from '../stores/library'
 
 const props = defineProps<{ bookId: string }>()
 const epoch = session.value
-const snapshot = books.value.find(item => item.id === props.bookId)
+const snapshot =
+  books.value.find(item => item.id === props.bookId) ||
+  (vaultUnlocked.value ? privateBooks.value.find(item => item.id === props.bookId) : undefined)
 const book = ref<Book | null>(snapshot ? { ...snapshot } : null)
 const chapters = ref<Chapter[]>([])
 const loading = ref(true)
@@ -122,7 +126,7 @@ async function load() {
     getBook(props.bookId),
     getChapters(props.bookId)
   ])
-  if (cachedBook && !chapters.value.length) {
+  if (cachedBook && !cachedBook.isPrivate && !chapters.value.length) {
     if (!book.value) {
       book.value = cachedBook
       group.value = cachedBook.group || ''
@@ -143,7 +147,12 @@ async function load() {
       notice.value = '书籍可正常阅读，但本机缓存写入失败，请检查存储空间。'
     })
   } catch (e) {
-    if (cachedBook) {
+    if (e instanceof ApiError && e.code === 'VAULT_LOCKED') {
+      book.value = null
+      chapters.value = []
+      isOfflineReady.value = false
+      error.value = message(e)
+    } else if (cachedBook && !cachedBook.isPrivate) {
       isOfflineReady.value = true
       notice.value = '已离线'
       error.value = ''
@@ -177,6 +186,28 @@ async function refresh() {
     await api(`${path}/refresh`, 'POST')
     await load()
     notice.value = '目录已更新。'
+  } catch (e) {
+    error.value = message(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function togglePrivacy() {
+  if (!book.value || busy.value || offlineOnly.value) return
+  const targetPrivate = !book.value.isPrivate
+  busy.value = true
+  error.value = ''
+  try {
+    const updated = await setBookPrivacy(book.value.id, targetPrivate)
+    book.value = updated
+    moveBookPrivacyInStore(epoch, updated, targetPrivate)
+    if (targetPrivate) {
+      await removeBookCache(book.value.id).catch(() => {})
+      location.hash = '/library'
+      return
+    }
+    notice.value = '已移出隐私空间。'
   } catch (e) {
     error.value = message(e)
   } finally {
@@ -236,7 +267,9 @@ async function startBatchCaching(startIndex: number) {
       }
     })
     if (res.cancelled) {
-      notice.value = '离线缓存已停止。'
+      notice.value = res.cached > 0 ? `离线缓存已停止（已缓存 ${res.cached} 章新内容）。` : '离线缓存已停止。'
+    } else if (res.failed > 0) {
+      notice.value = `离线缓存已完成（已缓存 ${res.cached} 章新内容，${res.failed} 章抓取失败）。`
     } else {
       notice.value = `离线缓存已完成（已缓存 ${res.cached} 章新内容）。`
     }
@@ -373,6 +406,9 @@ onMounted(() => {
           <a v-if="chapters.length" class="button secondary" :href="getExportUrl(book.id)" target="_blank" title="导出TXT">
             <Download :size="15" />导出TXT
           </a>
+          <button v-if="!offlineOnly" type="button" class="button secondary" :disabled="busy" @click="togglePrivacy">
+            <component :is="book.isPrivate ? LockOpen : Lock" :size="15" />{{ book.isPrivate ? '移出隐私空间' : '移入隐私空间' }}
+          </button>
           <button class="text-button danger" :disabled="busy" @click="remove">
             <Trash2 :size="15" />移除
           </button>

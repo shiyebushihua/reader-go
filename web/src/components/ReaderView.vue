@@ -569,7 +569,7 @@ async function load() {
     getBook(props.bookId),
     getChapters(props.bookId)
   ])
-  if (cachedBook && cachedChapters && cachedChapters.length > 0) {
+  if (cachedBook && !cachedBook.isPrivate && cachedChapters && cachedChapters.length > 0) {
     if (snapshot?.progress && snapshot.progress.version > (cachedBook.progress?.version ?? 0)) {
       cachedBook.progress = snapshot.progress
     }
@@ -642,7 +642,13 @@ async function load() {
       loading.value = false
     }
   } catch (e) {
-    if (!hydrated) {
+    if (e instanceof ApiError && e.code === 'VAULT_LOCKED') {
+      book.value = null
+      content.value = null
+      chapters.value = []
+      error.value = message(e)
+      loading.value = false
+    } else if (!hydrated) {
       error.value = `打开书籍失败：${message(e)}`
       loading.value = false
     }

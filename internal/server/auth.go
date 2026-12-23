@@ -83,6 +83,9 @@ func (s *Server) rateLimit(r *http.Request) bool {
 func (s *Server) rateLimitKey(key string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.attempts == nil {
+		s.attempts = map[string]attempt{}
+	}
 	now := time.Now()
 	var oldestKey string
 	var oldestTime time.Time
@@ -230,6 +233,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) error {
+	s.lockVaultCtx(r.Context())
 	c, _ := r.Cookie("reader_session")
 	if c != nil {
 		if _, e := s.db.ExecContext(r.Context(), "DELETE FROM sessions WHERE token_hash=?", digest(c.Value)); e != nil {
@@ -275,6 +279,7 @@ func (s *Server) password(w http.ResponseWriter, r *http.Request) error {
 	if e = tx.Commit(); e != nil {
 		return e
 	}
+	s.lockVaultForUser(u.ID)
 	u.MustChangePassword = false
 	if e = s.issueSession(w, r, u); e != nil {
 		return e

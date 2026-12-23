@@ -33,7 +33,7 @@ import (
 //go:embed schema.sql
 var schema string
 
-const Version = "0.0.41"
+const Version = "0.0.42"
 const DefaultVersion = Version
 
 type Config struct {
@@ -47,10 +47,13 @@ type Server struct {
 	ranking  *ranking.Service
 	updater  *updateChecker
 	mux      *http.ServeMux
-	imports  chan struct{}
-	search   chan struct{}
-	mu       sync.Mutex
-	attempts map[string]attempt
+	imports      chan struct{}
+	search       chan struct{}
+	cachingChaps sync.Map
+	fetchChapter func(ctx context.Context, src engine.Source, chapURL, nextURL string) (string, error)
+	mu           sync.Mutex
+	attempts     map[string]attempt
+	vaults       map[string]time.Time
 }
 type attempt struct {
 	Count int
@@ -242,10 +245,13 @@ func MigrateMySQL(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("schema migration failed: %w", e)
 		}
 	}
-	return EnsureUserSourcesSchema(ctx, db)
+	if err := EnsureUserSourcesSchema(ctx, db); err != nil {
+		return err
+	}
+	return EnsureBooksPrivateSchema(ctx, db, DriverMySQL)
 }
 func New(db *sql.DB, c Config, assets fs.FS) *Server {
-	s := &Server{db: db, cfg: c, engine: engine.New(), ranking: ranking.NewService(), updater: newUpdateChecker(), mux: http.NewServeMux(), imports: make(chan struct{}, 1), search: make(chan struct{}, 4), attempts: map[string]attempt{}}
+	s := &Server{db: db, cfg: c, engine: engine.New(), ranking: ranking.NewService(), updater: newUpdateChecker(), mux: http.NewServeMux(), imports: make(chan struct{}, 1), search: make(chan struct{}, 4), attempts: map[string]attempt{}, vaults: map[string]time.Time{}}
 	s.routes()
 	s.mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, map[string]string{"status": "ok", "version": Version})
@@ -345,7 +351,11 @@ func (s *Server) route(pattern string, auth, admin bool, h handler) {
 				writeError(w, fail(403, "CSRF", "安全令牌已失效，请刷新页面"))
 				return
 			}
-			r = r.WithContext(context.WithValue(r.Context(), userKey{}, u))
+			ctxWithUser := context.WithValue(r.Context(), userKey{}, u)
+			if c, err := r.Cookie("reader_session"); err == nil && c.Value != "" {
+				ctxWithUser = context.WithValue(ctxWithUser, sessionKey{}, digest(c.Value))
+			}
+			r = r.WithContext(ctxWithUser)
 		}
 		if e := h(w, r); e != nil {
 			writeError(w, e)

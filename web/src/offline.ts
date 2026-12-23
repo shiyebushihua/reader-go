@@ -55,12 +55,14 @@ export interface BatchCacheOptions {
   chapters: Chapter[]
   count?: number
   startIndex?: number
+  concurrency?: number
   onProgress?: (progress: BatchProgress) => void
   signal?: AbortSignal
 }
 
 export interface BatchCacheResult {
   cached: number
+  failed: number
   total: number
   cancelled: boolean
 }
@@ -106,7 +108,7 @@ export async function cachedShelf(): Promise<Book[]> {
   const db = await openOfflineDB()
   return new Promise((resolve, reject) => {
     const request = db.transaction('books').objectStore('books').getAll()
-    request.onsuccess = () => resolve(request.result.sort((a,b) => b.cachedAt - a.cachedAt))
+    request.onsuccess = () => resolve(request.result.filter((b: Book) => !b.isPrivate).sort((a,b) => b.cachedAt - a.cachedAt))
     request.onerror = () => reject(request.error)
   })
 }
@@ -272,11 +274,30 @@ export async function removeBookCache(bookId: string): Promise<void> {
     await committed(tx)
 }
 
+const DEFAULT_CACHE_CONCURRENCY = 6
+const MAX_CACHE_CONCURRENCY = 12
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 export async function batchCacheChapters({
   bookId,
   chapters,
   count,
   startIndex = 0,
+  concurrency = DEFAULT_CACHE_CONCURRENCY,
   onProgress,
   signal
 }: BatchCacheOptions): Promise<BatchCacheResult> {
@@ -294,28 +315,85 @@ export async function batchCacheChapters({
       percent: 100,
       status: 'completed'
     })
-    return { cached: 0, total: 0, cancelled: false }
+    return { cached: 0, failed: 0, total: 0, cancelled: false }
   }
 
   const cachedSet = await getCachedChapterIds(bookId)
+  const pending: Chapter[] = []
   let processed = 0
-  let newlyCached = 0
-
-  for (let i = 0; i < target.length; i++) {
-    if (signal?.aborted) {
-      onProgress?.({
-        current: processed,
-        total,
-        chapterTitle: target[i]?.title || '',
-        percent: Math.round((processed / total) * 100),
-        status: 'cancelled'
-      })
-      return { cached: newlyCached, total, cancelled: true }
-    }
-
-    const ch = target[i]
+  let lastSkippedTitle = ''
+  for (const ch of target) {
     if (cachedSet.has(ch.id)) {
       processed++
+      lastSkippedTitle = ch.title
+    } else {
+      pending.push(ch)
+    }
+  }
+
+  if (processed > 0) {
+    onProgress?.({
+      current: processed,
+      total,
+      chapterTitle: lastSkippedTitle,
+      percent: Math.round((processed / total) * 100),
+      status: pending.length === 0 ? 'completed' : 'caching'
+    })
+  }
+
+  if (pending.length === 0) {
+    return { cached: 0, failed: 0, total, cancelled: false }
+  }
+
+  let newlyCached = 0
+  let failed = 0
+  let cursor = 0
+  let lastTitle = lastSkippedTitle
+  const normalizedConcurrency = Number.isFinite(concurrency) ? Math.floor(concurrency) : DEFAULT_CACHE_CONCURRENCY
+  const workerCount = Math.min(Math.max(1, Math.min(MAX_CACHE_CONCURRENCY, normalizedConcurrency)), pending.length)
+
+  const fetchWithRetry = async (ch: Chapter): Promise<ChapterContent | null> => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (signal?.aborted) return null
+      try {
+        return await api<ChapterContent>(
+          `/books/${id(bookId)}/chapters/${id(ch.id)}?prefetch=0`,
+          'GET',
+          undefined,
+          undefined,
+          signal
+        )
+      } catch {
+        if (signal?.aborted) return null
+        if (attempt === 0) {
+          await sleepAbortable(150, signal)
+        }
+      }
+    }
+    return null
+  }
+
+  const worker = async () => {
+    while (true) {
+      if (signal?.aborted) return
+      const idx = cursor++
+      if (idx >= pending.length) return
+      const ch = pending[idx]
+      const res = await fetchWithRetry(ch)
+      if (signal?.aborted) return
+      if (res && res.content !== undefined) {
+        try {
+          await saveChapterContent(bookId, ch.id, res.title || ch.title, res.content)
+          cachedSet.add(ch.id)
+          newlyCached++
+        } catch {
+          failed++
+        }
+      } else {
+        failed++
+      }
+      processed++
+      lastTitle = ch.title
       onProgress?.({
         current: processed,
         total,
@@ -323,39 +401,21 @@ export async function batchCacheChapters({
         percent: Math.round((processed / total) * 100),
         status: processed === total ? 'completed' : 'caching'
       })
-      continue
     }
+  }
 
-    try {
-      const res = await api<ChapterContent>(`/books/${id(bookId)}/chapters/${id(ch.id)}`)
-      if (res && res.content !== undefined) {
-        await saveChapterContent(bookId, ch.id, res.title || ch.title, res.content)
-        cachedSet.add(ch.id)
-        newlyCached++
-      }
-    } catch {
-      if (signal?.aborted) {
-        onProgress?.({
-          current: processed,
-          total,
-          chapterTitle: ch.title,
-          percent: Math.round((processed / total) * 100),
-          status: 'cancelled'
-        })
-        return { cached: newlyCached, total, cancelled: true }
-      }
-      throw new Error(`无法缓存章节：${ch.title}`)
-    }
+  await Promise.all(Array.from({ length: workerCount }, () => worker()))
 
-    processed++
+  if (signal?.aborted) {
     onProgress?.({
       current: processed,
       total,
-      chapterTitle: ch.title,
+      chapterTitle: lastTitle,
       percent: Math.round((processed / total) * 100),
-      status: processed === total ? 'completed' : 'caching'
+      status: 'cancelled'
     })
+    return { cached: newlyCached, failed, total, cancelled: true }
   }
 
-  return { cached: newlyCached, total, cancelled: false }
+  return { cached: newlyCached, failed, total, cancelled: false }
 }
