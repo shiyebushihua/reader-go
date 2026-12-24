@@ -76,7 +76,7 @@ const user = ref<User | null>(null),
   error = ref(''),
   notice = ref(''),
   busy = ref(false)
-const appVersion = ref('0.0.42'),
+const appVersion = ref('0.0.43'),
   adminUnlocked = ref(sessionStorage.getItem('reader_admin_unlocked') === 'true')
 const updateInfo = ref<SystemUpdateInfo | null>(null),
   checkingUpdate = ref(false),

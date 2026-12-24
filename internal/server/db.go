@@ -246,6 +246,7 @@ func EnsureBooksPrivateSchema(ctx context.Context, db *sql.DB, driver DBDriver) 
 			if _, err := db.ExecContext(ctx, "ALTER TABLE books ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0"); err != nil {
 				return err
 			}
+			slog.Info("added books.is_private column", "driver", driver)
 		}
 		return nil
 	}
@@ -258,8 +259,18 @@ func EnsureBooksPrivateSchema(ctx context.Context, db *sql.DB, driver DBDriver) 
 		if _, err := db.ExecContext(ctx, "ALTER TABLE books ADD COLUMN is_private BOOLEAN NOT NULL DEFAULT FALSE AFTER group_name"); err != nil {
 			return err
 		}
+		slog.Info("added books.is_private column", "driver", driver)
 	}
 	return nil
+}
+
+func EnsureSchemaUpgrades(ctx context.Context, db *sql.DB, driver DBDriver) error {
+	if driver == DriverMySQL {
+		if err := EnsureUserSourcesSchema(ctx, db); err != nil {
+			return err
+		}
+	}
+	return EnsureBooksPrivateSchema(ctx, db, driver)
 }
 
 func MigrateDB(ctx context.Context, db *sql.DB, driver DBDriver) error {
@@ -273,7 +284,7 @@ func MigrateDB(ctx context.Context, db *sql.DB, driver DBDriver) error {
 				return fmt.Errorf("sqlite migration failed on '%s': %w", stmt, err)
 			}
 		}
-		return EnsureBooksPrivateSchema(ctx, db, driver)
+		return EnsureSchemaUpgrades(ctx, db, driver)
 	}
 
 	conn, e := db.Conn(ctx)
@@ -294,8 +305,5 @@ func MigrateDB(ctx context.Context, db *sql.DB, driver DBDriver) error {
 			return fmt.Errorf("schema migration failed: %w", e)
 		}
 	}
-	if err := EnsureUserSourcesSchema(ctx, db); err != nil {
-		return err
-	}
-	return EnsureBooksPrivateSchema(ctx, db, driver)
+	return EnsureSchemaUpgrades(ctx, db, driver)
 }

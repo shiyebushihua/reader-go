@@ -33,7 +33,7 @@ import (
 //go:embed schema.sql
 var schema string
 
-const Version = "0.0.42"
+const Version = "0.0.43"
 const DefaultVersion = Version
 
 type Config struct {
@@ -139,6 +139,11 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 	c, _ := LoadConfig()
 	driver := DetectDriver(c)
 	return MigrateDB(ctx, db, driver)
+}
+func EnsureSchema(ctx context.Context, db *sql.DB) error {
+	c, _ := LoadConfig()
+	driver := DetectDriver(c)
+	return EnsureSchemaUpgrades(ctx, db, driver)
 }
 func legacyOpenMySQL() (*sql.DB, error) {
 	c := mysql.NewConfig()

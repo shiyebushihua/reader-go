@@ -2,6 +2,10 @@
 
 All notable changes to the Reader Go project will be documented in this file.
 
+## [v0.0.43] - 2026-12-24
+
+- Run incremental schema upgrades (`EnsureSchema`) automatically on startup even when `schema_migrations` is already at version `1`, fixing `Unknown column 'b.is_private'` when upgrading existing MySQL/SQLite databases from `<= v0.0.41`.
+
 ## [v0.0.42] - 2026-12-23
 
 - Upgrade chapter caching to bounded concurrent worker pools on both backend (default 8 workers, configurable via `READER_CACHE_CONCURRENCY`, 4-worker prefetch, atomic disk writes, in-flight deduplication) and frontend (default 6 concurrent fetches with `?prefetch=0`, abort support, retry and per-chapter fault tolerance).

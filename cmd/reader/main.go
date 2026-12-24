@@ -88,6 +88,13 @@ func run() error {
 			return fmt.Errorf("auto-migration failed: %w", e)
 		}
 		migrateCancel()
+	} else {
+		upgradeCtx, upgradeCancel := context.WithTimeout(context.Background(), time.Minute)
+		if e = server.EnsureSchema(upgradeCtx, db); e != nil {
+			upgradeCancel()
+			return fmt.Errorf("schema upgrade failed: %w", e)
+		}
+		upgradeCancel()
 	}
 	assets, e := fs.Sub(static, "static")
 	if e != nil {
