@@ -86,7 +86,7 @@ func (s *Server) resolveSearchSources(ctx context.Context, uid string, sourceIDs
 		maxLimit = 1000
 	}
 	if len(sourceIDs) == 0 {
-		rows, err := s.db.QueryContext(ctx, "SELECT id,name,url,group_name,enabled,rule,updated_at FROM sources WHERE user_id=? AND enabled=TRUE ORDER BY name LIMIT ?", uid, maxLimit)
+		rows, err := s.db.QueryContext(ctx, "SELECT id,user_id,name,url,group_name,enabled,rule,updated_at FROM sources WHERE "+accessibleSourcesClause+" AND enabled=TRUE ORDER BY name LIMIT ?", uid, uid, maxLimit)
 		if err != nil {
 			return nil, err
 		}
@@ -94,7 +94,11 @@ func (s *Server) resolveSearchSources(ctx context.Context, uid string, sourceIDs
 		list := []Source{}
 		for rows.Next() {
 			var v Source
-			if err := rows.Scan(&v.ID, &v.Name, &v.URL, &v.Group, &v.Enabled, &v.Rule, &v.UpdatedAt); err == nil {
+			var ownerID string
+			var rawRule []byte
+			if err := rows.Scan(&v.ID, &ownerID, &v.Name, &v.URL, &v.Group, &v.Enabled, &rawRule, &v.UpdatedAt); err == nil {
+				v.Shared = ownerID != uid
+				v.Rule = json.RawMessage(rawRule)
 				list = append(list, v)
 			}
 		}

@@ -35,7 +35,7 @@ const bookQuery = `SELECT b.id,b.title,b.author,b.cover,b.intro,b.kind,b.group_n
 FROM books b
 LEFT JOIN progress p ON p.book_id=b.id
 LEFT JOIN chapters pc ON pc.id=p.chapter_id AND pc.book_id=b.id
-LEFT JOIN sources src ON src.id=b.source_id AND src.user_id=b.user_id
+LEFT JOIN sources src ON src.id=b.source_id
 `
 
 type scanner interface{ Scan(...any) error }

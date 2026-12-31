@@ -43,6 +43,7 @@ import {
 } from 'lucide-vue-next'
 import { api, ApiError, id, message, getExportUrl, streamSearch } from '../api'
 import { toTraditional, toSimplified } from '../chinese'
+import { formatChapterTitle, formatReaderChapterCounter, normalizeChapterHeading } from '../chapterTitle'
 import ChangeSourceModal from './ChangeSourceModal.vue'
 import type { Book, Chapter, ChapterContent, Progress, Bookmark, Settings, SearchResult, Source, BookSourceCandidate, PurifyRule, BookCacheStatus } from '../types'
 import { settingLimits, settingsError } from '../validation'
@@ -255,8 +256,11 @@ function convertText(text: string): string {
 }
 const currentChapterName = computed(() => {
   const raw = content.value?.title || (index.value >= 0 ? chapters.value[index.value]?.title : '')
-  return convertText(raw)
+  return formatChapterTitle(convertText(raw))
 })
+const topChapterCounter = computed(() =>
+  formatReaderChapterCounter(currentChapterName.value, index.value, chapters.value.length)
+)
 const toc = computed(() => {
   const term = tocQuery.value.trim().toLowerCase()
   const list = chapters.value.filter(c => String(c.index + 1) === term || c.title.toLowerCase().includes(term) || convertText(c.title).toLowerCase().includes(term))
@@ -339,8 +343,8 @@ const paragraphs = computed(() => {
     .split(/\r?\n+/)
     .map(p => convertText(applyPurify(p.trim())))
     .filter(p => p.length > 0)
-  const heading = currentChapterName.value.replace(/\s+/g, '')
-  if (list.length > 1 && heading && list[0].replace(/\s+/g, '') === heading) {
+  const heading = normalizeChapterHeading(currentChapterName.value)
+  if (list.length > 1 && heading && normalizeChapterHeading(list[0]) === heading) {
     list.shift()
   }
   return list
@@ -1571,7 +1575,7 @@ defineExpose({canLeave})
                 @click="openChapter(chapter.id)"
               >
                 <small>{{ chapter.index + 1 }}</small>
-                <span>{{ convertText(chapter.title) }}</span>
+                <span>{{ formatChapterTitle(convertText(chapter.title)) }}</span>
                 <span v-if="cachedChapterIds.has(chapter.id)" class="toc-cached-badge">已缓存</span>
                 <Check v-if="content?.id === chapter.id" :size="14" style="margin-left: auto;" />
               </button>
@@ -2166,7 +2170,7 @@ defineExpose({canLeave})
         >
           <!-- Subtle Top Chapter Info -->
           <span class="eyebrow">
-            {{ book?.title }} · 第 {{ index + 1 }} / {{ chapters.length }} 章
+            {{ book?.title }}<template v-if="topChapterCounter"> · {{ topChapterCounter }}</template>
             <span v-if="prefs.pageMode === 'slide' && totalSlidePages > 1" class="slide-page-badge">
               (第 {{ slidePage + 1 }}/{{ totalSlidePages }} 屏)
             </span>
@@ -2235,7 +2239,7 @@ defineExpose({canLeave})
             @click.stop="openChapter(chapters[index + 1].id)"
           >
             <span>下一章</span>
-            <strong>{{ chapters[index + 1]?.title }}</strong>
+            <strong>{{ formatChapterTitle(convertText(chapters[index + 1]?.title || '')) }}</strong>
             <ChevronRight :size="16" />
           </div>
 
@@ -2257,7 +2261,7 @@ defineExpose({canLeave})
       >
         <span class="micro-chapter-title">{{ currentChapterName }}</span>
         <span class="micro-progress-info">
-          第 {{ index + 1 }}/{{ chapters.length }} 章
+          <template v-if="index >= 0 && chapters.length > 0">{{ index + 1 }}/{{ chapters.length }}</template>
           <template v-if="prefs.pageMode === 'slide'">
             · {{ slidePage + 1 }}/{{ totalSlidePages }} 页
           </template>

@@ -2,6 +2,11 @@
 
 All notable changes to the Reader Go project will be documented in this file.
 
+## [v0.0.44] - 2026-12-31
+
+- Share active admin-imported book sources automatically with all reader accounts (including newly created users) across source listing, search, source switching, and chapter fetching, while keeping shared sources read-only for non-admin users and allowing personal overrides.
+- Format reader and TOC chapter titles with a clean space between chapter numbers and chapter names (e.g. `第21章开启地狱之门` -> `第21章 开启地狱之门`) and align the top reader chapter indicator with the actual chapter heading instead of mismatched raw index numbers.
+
 ## [v0.0.43] - 2026-12-24
 
 - Run incremental schema upgrades (`EnsureSchema`) automatically on startup even when `schema_migrations` is already at version `1`, fixing `Unknown column 'b.is_private'` when upgrading existing MySQL/SQLite databases from `<= v0.0.41`.

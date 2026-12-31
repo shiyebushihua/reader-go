@@ -20,29 +20,36 @@ type Source struct {
 	URL       string          `json:"url"`
 	Group     string          `json:"group"`
 	Enabled   bool            `json:"enabled"`
+	Shared    bool            `json:"shared,omitempty"`
 	Rule      json.RawMessage `json:"rule,omitempty"`
 	UpdatedAt time.Time       `json:"updatedAt"`
 }
 
+// accessibleSourcesClause matches sources owned by uid plus active admin shared sources
+// whose source_key is not overridden by uid's own personal copy.
+const accessibleSourcesClause = "(user_id=? OR (user_id IN (SELECT id FROM users WHERE role='admin' AND status='active') AND NOT EXISTS (SELECT 1 FROM sources own WHERE own.user_id=? AND own.source_key=sources.source_key)))"
+
 func (s *Server) source(ctx context.Context, uid, id string, enabled bool) (Source, error) {
 	var v Source
+	var ownerID string
 	var rawRule []byte
-	q := "SELECT id,name,url,group_name,enabled,rule,updated_at FROM sources WHERE id=? AND user_id=?"
+	q := "SELECT id,user_id,name,url,group_name,enabled,rule,updated_at FROM sources WHERE id=? AND (user_id=? OR user_id IN (SELECT id FROM users WHERE role='admin' AND status='active'))"
 	if enabled {
 		q += " AND enabled=TRUE"
 	}
-	e := s.db.QueryRowContext(ctx, q, id, uid).Scan(&v.ID, &v.Name, &v.URL, &v.Group, &v.Enabled, &rawRule, &v.UpdatedAt)
+	e := s.db.QueryRowContext(ctx, q, id, uid).Scan(&v.ID, &ownerID, &v.Name, &v.URL, &v.Group, &v.Enabled, &rawRule, &v.UpdatedAt)
 	if errors.Is(e, sql.ErrNoRows) {
 		return v, fail(404, "SOURCE_NOT_FOUND", "书源不存在或已禁用")
 	}
+	v.Shared = ownerID != uid
 	v.Rule = json.RawMessage(rawRule)
 	return v, e
 }
 
 func (s *Server) sources(w http.ResponseWriter, r *http.Request) error {
 	uid := current(r).ID
-	conds := []string{"user_id=?"}
-	args := []any{uid}
+	conds := []string{accessibleSourcesClause}
+	args := []any{uid, uid}
 	if enabledStr := r.URL.Query().Get("enabled"); enabledStr != "" && enabledStr != "all" {
 		if enabledStr == "true" {
 			conds = append(conds, "enabled=TRUE")
@@ -89,7 +96,7 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request) error {
 		totalPages := (total + pageSize - 1) / pageSize
 		offset := (page - 1) * pageSize
 
-		q := "SELECT id,name,url,group_name,enabled,rule,updated_at FROM sources" + whereClause + " ORDER BY name LIMIT ? OFFSET ?"
+		q := "SELECT id,user_id,name,url,group_name,enabled,rule,updated_at FROM sources" + whereClause + " ORDER BY name LIMIT ? OFFSET ?"
 		qArgs := append(append([]any{}, args...), pageSize, offset)
 		rows, err := s.db.QueryContext(r.Context(), q, qArgs...)
 		if err != nil {
@@ -100,9 +107,13 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request) error {
 		list := []Source{}
 		for rows.Next() {
 			var v Source
-			if err = rows.Scan(&v.ID, &v.Name, &v.URL, &v.Group, &v.Enabled, &v.Rule, &v.UpdatedAt); err != nil {
+			var ownerID string
+			var rawRule []byte
+			if err = rows.Scan(&v.ID, &ownerID, &v.Name, &v.URL, &v.Group, &v.Enabled, &rawRule, &v.UpdatedAt); err != nil {
 				return err
 			}
+			v.Shared = ownerID != uid
+			v.Rule = json.RawMessage(rawRule)
 			list = append(list, v)
 		}
 		if err = rows.Err(); err != nil {
@@ -120,7 +131,7 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request) error {
 
 	brief := r.URL.Query().Get("brief") == "1" || r.URL.Query().Get("brief") == "true"
 	if brief {
-		q := "SELECT id,name,url,group_name,enabled,updated_at FROM sources" + whereClause + " ORDER BY name LIMIT 2000"
+		q := "SELECT id,user_id,name,url,group_name,enabled,updated_at FROM sources" + whereClause + " ORDER BY name LIMIT 2000"
 		rows, e := s.db.QueryContext(r.Context(), q, args...)
 		if e != nil {
 			return e
@@ -129,9 +140,11 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request) error {
 		list := []Source{}
 		for rows.Next() {
 			var v Source
-			if e = rows.Scan(&v.ID, &v.Name, &v.URL, &v.Group, &v.Enabled, &v.UpdatedAt); e != nil {
+			var ownerID string
+			if e = rows.Scan(&v.ID, &ownerID, &v.Name, &v.URL, &v.Group, &v.Enabled, &v.UpdatedAt); e != nil {
 				return e
 			}
+			v.Shared = ownerID != uid
 			list = append(list, v)
 		}
 		if e = rows.Err(); e != nil {
@@ -140,7 +153,7 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request) error {
 		respond(w, list)
 		return nil
 	}
-	q := "SELECT id,name,url,group_name,enabled,rule,updated_at FROM sources" + whereClause + " ORDER BY name LIMIT 2000"
+	q := "SELECT id,user_id,name,url,group_name,enabled,rule,updated_at FROM sources" + whereClause + " ORDER BY name LIMIT 2000"
 	rows, e := s.db.QueryContext(r.Context(), q, args...)
 	if e != nil {
 		return e
@@ -149,9 +162,13 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request) error {
 	list := []Source{}
 	for rows.Next() {
 		var v Source
-		if e = rows.Scan(&v.ID, &v.Name, &v.URL, &v.Group, &v.Enabled, &v.Rule, &v.UpdatedAt); e != nil {
+		var ownerID string
+		var rawRule []byte
+		if e = rows.Scan(&v.ID, &ownerID, &v.Name, &v.URL, &v.Group, &v.Enabled, &rawRule, &v.UpdatedAt); e != nil {
 			return e
 		}
+		v.Shared = ownerID != uid
+		v.Rule = json.RawMessage(rawRule)
 		list = append(list, v)
 	}
 	if e = rows.Err(); e != nil {
@@ -162,7 +179,8 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) sourceGroups(w http.ResponseWriter, r *http.Request) error {
-	rows, err := s.db.QueryContext(r.Context(), "SELECT DISTINCT group_name FROM sources WHERE user_id=? AND group_name IS NOT NULL AND group_name!='' ORDER BY group_name", current(r).ID)
+	uid := current(r).ID
+	rows, err := s.db.QueryContext(r.Context(), "SELECT DISTINCT group_name FROM sources WHERE "+accessibleSourcesClause+" AND group_name IS NOT NULL AND group_name!='' ORDER BY group_name", uid, uid)
 	if err != nil {
 		return err
 	}
@@ -258,6 +276,9 @@ func (s *Server) updateSource(w http.ResponseWriter, r *http.Request) error {
 	old, e := s.source(r.Context(), uid, r.PathValue("id"), false)
 	if e != nil {
 		return e
+	}
+	if old.Shared {
+		return fail(403, "FORBIDDEN", "管理员共享书源不可直接修改，如需自定义请导入个人书源")
 	}
 	var v struct {
 		Name, Group *string

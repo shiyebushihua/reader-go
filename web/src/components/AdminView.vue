@@ -357,6 +357,7 @@ async function readFile(event: Event) {
 }
 
 function edit(source: Source) {
+  if (source.shared) return
   editing.value = source
   editName.value = source.name
   editGroup.value = source.group
@@ -384,6 +385,7 @@ async function saveSource() {
 }
 
 async function toggleSource(source: Source) {
+  if (source.shared) return
   await action(async () => {
     await api(`/sources/${id(source.id)}`, 'PUT', {
       name: source.name,
@@ -396,6 +398,7 @@ async function toggleSource(source: Source) {
 }
 
 async function deleteSource(source: Source) {
+  if (source.shared) return
   const ok = await showConfirm({
     title: '删除书源',
     message: `确定删除你的个人书源“${source.name}”吗？此操作无法撤销。`,
@@ -438,7 +441,8 @@ async function batchAction(actionType: 'enable' | 'disable' | 'delete') {
 }
 
 function toggleSelectAllCurrentPage() {
-  const currentIds = sources.value.map(s => s.id)
+  const currentIds = sources.value.filter(s => !s.shared).map(s => s.id)
+  if (!currentIds.length) return
   const isAllSelected = currentIds.every(sid => selectedSourceIds.value.includes(sid))
   if (isAllSelected) {
     selectedSourceIds.value = selectedSourceIds.value.filter(sid => !currentIds.includes(sid))
@@ -449,8 +453,9 @@ function toggleSelectAllCurrentPage() {
 }
 
 function isCurrentPageAllSelected() {
-  if (!sources.value.length) return false
-  return sources.value.every(s => selectedSourceIds.value.includes(s.id))
+  const owned = sources.value.filter(s => !s.shared)
+  if (!owned.length) return false
+  return owned.every(s => selectedSourceIds.value.includes(s.id))
 }
 
 function changePage(p: number) {
@@ -952,12 +957,15 @@ onMounted(load)
                   type="checkbox"
                   :value="source.id"
                   v-model="selectedSourceIds"
+                  :disabled="Boolean(source.shared)"
+                  :title="source.shared ? '管理员共享书源' : undefined"
                   :aria-label="`选择 ${source.name}`"
                 />
               </td>
               <td>
                 <div class="source-name-cell">
                   <strong>{{ source.name }}</strong>
+                  <span class="tag shared-source-tag" v-if="source.shared">共享</span>
                   <span class="tag" v-if="source.group">{{ source.group }}</span>
                 </div>
               </td>
@@ -975,7 +983,8 @@ onMounted(load)
                 <button
                   :class="['status-toggle', { enabled: source.enabled }]"
                   :aria-pressed="source.enabled"
-                  :disabled="busy"
+                  :disabled="busy || Boolean(source.shared)"
+                  :title="source.shared ? '管理员共享书源，仅管理员可启停' : '切换书源状态'"
                   @click="toggleSource(source)"
                 >
                   {{ source.enabled ? '已启用' : '已停用' }}
@@ -986,8 +995,9 @@ onMounted(load)
                   <button class="text-button" :disabled="busy" @click="checkId = source.id; checkResults = null; checkKeyword = ''">
                     测试
                   </button>
-                  <button class="text-button" :disabled="busy" @click="edit(source)">编辑</button>
+                  <button v-if="!source.shared" class="text-button" :disabled="busy" @click="edit(source)">编辑</button>
                   <button
+                    v-if="!source.shared"
                     class="icon-button danger"
                     :disabled="busy"
                     @click="deleteSource(source)"
@@ -1018,9 +1028,12 @@ onMounted(load)
                   type="checkbox"
                   :value="source.id"
                   v-model="selectedSourceIds"
+                  :disabled="Boolean(source.shared)"
+                  :title="source.shared ? '管理员共享书源' : undefined"
                 />
               </label>
               <h3 class="source-name">{{ source.name }}</h3>
+              <span class="tag shared-source-tag" v-if="source.shared">共享</span>
               <span class="tag" v-if="source.group">{{ source.group }}</span>
               <div class="source-control-col" aria-label="书源状态">
                 <span v-if="probedAliveIds.has(source.id)" class="probe-alive-pill">
@@ -1031,9 +1044,9 @@ onMounted(load)
             <button
               :class="['status-toggle', { enabled: source.enabled }]"
               :aria-pressed="source.enabled"
-              :disabled="busy"
+              :disabled="busy || Boolean(source.shared)"
+              :title="source.shared ? '管理员共享书源，仅管理员可启停' : '切换书源状态'"
               @click="toggleSource(source)"
-              title="切换书源状态"
             >
               {{ source.enabled ? '已启用' : '已停用' }}
             </button>
@@ -1050,10 +1063,11 @@ onMounted(load)
             <button class="text-button compact-btn" :disabled="busy" @click="checkId = source.id; checkResults = null; checkKeyword = ''">
               测试
             </button>
-            <button class="text-button compact-btn" :disabled="busy" @click="edit(source)">
+            <button v-if="!source.shared" class="text-button compact-btn" :disabled="busy" @click="edit(source)">
               编辑
             </button>
             <button
+              v-if="!source.shared"
               class="icon-button danger compact-btn"
               :disabled="busy"
               @click="deleteSource(source)"

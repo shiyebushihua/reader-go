@@ -20,6 +20,7 @@ import {
   LockOpen
 } from 'lucide-vue-next'
 import { api, ApiError, id, message, getExportUrl, streamSearch, setBookPrivacy, offlineOnly } from '../api'
+import { formatChapterTitle } from '../chapterTitle'
 import type { Book, Chapter, Source, SearchResult } from '../types'
 import { showConfirm } from '../confirm'
 import {
@@ -454,7 +455,7 @@ onMounted(() => {
           :class="{ selected: book.progress?.chapterId === chapter.id }"
         >
           <span>{{ String(chapter.index + 1).padStart(2, '0') }}</span>
-          <em class="chapter-link-title">{{ chapter.title }}</em>
+          <em class="chapter-link-title">{{ formatChapterTitle(chapter.title) }}</em>
           <small v-if="cachedChapterIds.has(chapter.id)" class="chapter-cached-dot" title="已离线缓存">已缓存</small>
           <BookOpen v-if="book.progress?.chapterId === chapter.id" :size="15" />
         </a>
